@@ -1,0 +1,43 @@
+{
+  "primaryBaseUrl": "https://cdn.emulatorjs.org/4.1.1/data/",
+  "fallbackBaseUrl": "https://cdn.emulatorjs.org/4.1.1/data/",
+  "probeTtlMs": 120000,
+  "cores": {
+    "psp": {
+      "ejsCore": "psp",
+      "label": "PlayStation Portable (PPSSPP)"
+    },
+    "arcade": {
+      "ejsCore": "fbneo",
+      "label": "Arcade / Neo Geo (FBNeo)"
+    },
+    "nes": {
+      "ejsCore": "nes",
+      "label": "NES"
+    },
+    "snes": {
+      "ejsCore": "snes",
+      "label": "SNES"
+    },
+    "gb": {
+      "ejsCore": "gb",
+      "label": "Game Boy"
+    },
+    "gbc": {
+      "ejsCore": "gb",
+      "label": "Game Boy Color"
+    },
+    "gba": {
+      "ejsCore": "gba",
+      "label": "Game Boy Advance"
+    },
+    "n64": {
+      "ejsCore": "n64",
+      "label": "Nintendo 64"
+    },
+    "psx": {
+      "ejsCore": "psx",
+      "label": "PlayStation 1"
+    }
+  }
+}

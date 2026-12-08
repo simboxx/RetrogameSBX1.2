@@ -1,0 +1,12 @@
+{
+  "playLinks": [
+    {
+      "id": "demo-psp",
+      "title": "Acceso PSP / Arcade",
+      "type": "embed",
+      "core": "psp",
+      "url": "",
+      "notes": "Agrega aquí tu enlace o ficha cuando lo tengas listo"
+    }
+  ]
+}
