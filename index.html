@@ -188,8 +188,8 @@
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 
-    #station-rom-list, #store-rom-list, #different-links-list, #ipod-playlist-list, #menu-list, #settings-main-panel, #bgm-slot-list, #hub-options-list {
-      touch-action: pan-y !important;
+    #station-rom-list, #store-rom-list, #different-links-list, #ipod-playlist-list, #menu-list, #settings-main-panel, #bgm-slot-list {
+      touch-action: pan-y;
       -webkit-overflow-scrolling: touch;
       overscroll-behavior: contain;
     }
@@ -288,7 +288,7 @@
     }
 
     #ipod-vis-stage {
-      touch-action: pan-y !important;
+      touch-action: pan-y;
     }
 
     @keyframes eqBarBounce {
@@ -1184,13 +1184,7 @@
       if (!val) return "";
       if (!/^https?:\/\//i.test(val)) val = `https://${val}`;
       val = val.replace(/#.*$/, "");
-      try {
-        const u = new URL(val);
-        if (u.protocol !== "https:" && u.protocol !== "http:") return "";
-        return u.toString();
-      } catch (_) {
-        return "";
-      }
+      return val;
     }
 
     function mergeCatalogPlayLinks(baseList) {
@@ -1331,11 +1325,6 @@
       ro.observe(document.getElementById("lcd-container"));
     }
     window.addEventListener("resize", markCanvasMetricsDirty, { passive: true });
-    window.addEventListener("blur", () => {
-      state.pressedKeys.clear();
-      stopDpadRepeat();
-      document.querySelectorAll("[data-key].pressed").forEach(b => b.classList.remove("pressed"));
-    }, { passive: true });
 
     function centerElementInScrollContainer(container, el) {
       if (!container || !el) return;
@@ -2025,8 +2014,7 @@
               id: item.id || `link_${Math.random().toString(36).slice(2)}`,
               name: sanitizePlayEntryName(item.name) || "Juego Arcade",
               embedUrl: normalizeEmbedInput(item.embedUrl || item.url)
-            }))
-            .filter(item => Boolean(item.embedUrl));
+            }));
           state.customLinks = mergeCatalogPlayLinks(normalized.length > 0 ? normalized : [...DEFAULT_PLAY_LINKS]);
         } else {
           state.customLinks = mergeCatalogPlayLinks([...DEFAULT_PLAY_LINKS]);
@@ -3050,13 +3038,8 @@
         showToast(`QUITADA DE ${pl.name.toUpperCase()}`);
         return true;
       }
-      const targetTrack = pendingDeleteIpodTrack;
-      const targetId = targetTrack.id;
+      const targetId = pendingDeleteIpodTrack.id;
       const wasPlayingThis = state.ipodTracks[state.ipodCurrentIndex] && state.ipodTracks[state.ipodCurrentIndex].id === targetId;
-
-      if (targetTrack.coverUrl && String(targetTrack.coverUrl).startsWith("blob:")) {
-        try { URL.revokeObjectURL(targetTrack.coverUrl); } catch (_) {}
-      }
 
       state.ipodTracks = state.ipodTracks.filter(t => t.id !== targetId);
       state.ipodPlaylists.forEach(pl => {
@@ -3068,7 +3051,6 @@
       if (wasPlayingThis) {
         pauseIpodPlayback(false);
         state.ipodBackgroundMusic = false;
-        ipodAudioEl.removeAttribute("data-track-id");
         ipodAudioEl.removeAttribute("src");
         ipodAudioEl.load();
       }
@@ -4433,7 +4415,6 @@
         state.loadedRoms = await loadRomsFromDb();
         state.neogeoBiosBuffer = await loadNeogeoBiosFromDb();
         state.wiiBgmTracks = (await loadTracksFromStore(WII_BGM_STORE, false)).slice(0, MAX_WII_BGM_TRACKS);
-        revokeTrackCoverUrls(state.ipodTracks);
         state.ipodTracks = await loadTracksFromStore(IPOD_STORE, true);
         syncSettingsUI();
         runBootSequence();
@@ -4469,9 +4450,8 @@
       const loaderCfg = (window.SimboxxLoader && typeof window.SimboxxLoader.getConfig === "function")
         ? window.SimboxxLoader.getConfig()
         : null;
-      const rawBase = (loaderCfg && loaderCfg.primaryBaseUrl) || EJS_CDN_BASE;
-      const normalizedBase = rawBase.endsWith("/") ? rawBase : `${rawBase}/`;
-      fetch(`${normalizedBase}loader.js`, { mode: "no-cors", cache: "force-cache" }).catch(() => {});
+      const probeBase = (loaderCfg && loaderCfg.primaryBaseUrl) || EJS_CDN_BASE;
+      fetch(`${probeBase.replace(/\/?$/, "/")}loader.js`, { mode: "no-cors", cache: "force-cache" }).catch(() => {});
 
       setTimeout(() => {
         if (!state.powered) return;
@@ -4743,12 +4723,12 @@
       playBlip();
     }
 
-    function setRomSearchQuery(q) {
-      state.searchQuery = String(q || "").trim().toLowerCase();
+    function setRomSearchQuery(val) {
+      state.searchQuery = String(val || "").trim().toLowerCase();
       const lcdInp = document.getElementById("rom-search-input-lcd");
       const shellInp = document.getElementById("rom-search-input-shell");
-      if (lcdInp && lcdInp.value !== q) lcdInp.value = q;
-      if (shellInp && shellInp.value !== q) shellInp.value = q;
+      if (lcdInp && lcdInp.value !== val) lcdInp.value = val;
+      if (shellInp && shellInp.value !== val) shellInp.value = val;
       state.stationIndex = 0;
       state.storeIndex = 0;
       if (state.stationMode === "memory") renderStationMemoryList();
@@ -4764,237 +4744,68 @@
       const sysRoms = state.loadedRoms.filter(r => r.core === state.stationSystem);
       if (!state.searchQuery) return sysRoms;
       return sysRoms.filter(r =>
-        r.name.toLowerCase().includes(state.searchQuery) ||
-        r.core.toLowerCase().includes(state.searchQuery)
+        (r.name || "").toLowerCase().includes(state.searchQuery) ||
+        (r.ext || "").toLowerCase().includes(state.searchQuery)
       );
     }
-
-    function getFilteredStoreCatalog() {
-      if (!state.searchQuery) return NEOGEO_CATALOG;
-      return NEOGEO_CATALOG.filter(item =>
-        item.title.toLowerCase().includes(state.searchQuery) ||
-        item.code.toLowerCase().includes(state.searchQuery)
-      );
-    }
-
-    function triggerRomPicker() {
-      ensureAudio();
-      const input = document.getElementById("rom-file-input");
-      input.value = "";
-      input.click();
-    }
-
-    function inferCoreFromFilename(filename) {
-      const lower = String(filename || "").toLowerCase();
-      if (lower.endsWith(".gbc")) return "gbc";
-      if (lower.endsWith(".gb")) return "gb";
-      if (lower.endsWith(".gba")) return "gba";
-      if (lower.endsWith(".nes")) return "nes";
-      if (lower.endsWith(".sfc") || lower.endsWith(".smc")) return "snes";
-      if (lower.endsWith(".iso") || lower.endsWith(".cso") || lower.endsWith(".pbp")) return "psp";
-      if (lower.endsWith(".zip")) {
-        return state.stationSystem === "psp" ? "psp" : "arcade";
-      }
-      return state.stationSystem === "ipod" ? "gb" : state.stationSystem;
-    }
-
-    function detectRomExtensionFromBytes(buf) {
-      const u8 = new Uint8Array(buf);
-      if (u8.length >= 4 && u8[0] === 0x4e && u8[1] === 0x45 && u8[2] === 0x53 && u8[3] === 0x1a) return "nes";
-      if (u8.length >= 4 && u8[0] === 0x50 && u8[1] === 0x4b && u8[2] === 0x03 && u8[3] === 0x04) return "zip";
-      return null;
-    }
-
-    async function extractRomEntriesFromZip(zipBuffer, zipFilename, onProgress) {
-      if (!window.JSZip) {
-        return [{
-          name: zipFilename.replace(/\.[^/.]+$/, ""),
-          fileName: zipFilename,
-          core: inferCoreFromFilename(zipFilename),
-          buffer: zipBuffer
-        }];
-      }
-
-      const zip = await window.JSZip.loadAsync(zipBuffer);
-      const validExts = [".gb", ".gbc", ".gba", ".nes", ".sfc", ".smc", ".iso", ".cso", ".pbp", ".zip"];
-      const entries = Object.values(zip.files).filter(f => !f.dir);
-      const romEntries = entries.filter(f => validExts.some(ext => f.name.toLowerCase().endsWith(ext)));
-      const targets = romEntries.length > 0 ? romEntries : entries;
-
-      const extracted = [];
-      for (let i = 0; i < targets.length; i++) {
-        const entry = targets[i];
-        const baseName = entry.name.split("/").pop();
-        if (typeof onProgress === "function") {
-          onProgress(Math.round(((i + 0.35) / Math.max(1, targets.length)) * 100), baseName);
-        }
-        const buf = await entry.async("arraybuffer");
-        const detectedCore = inferCoreFromFilename(baseName);
-        const cleanTitle = detectedCore === "arcade"
-          ? detectNeoGeoGameFromFilename(baseName).title
-          : baseName.replace(/\.[^/.]+$/, "");
-
-        extracted.push({
-          name: cleanTitle,
-          fileName: baseName,
-          core: detectedCore,
-          buffer: buf
-        });
-        if (typeof onProgress === "function") {
-          onProgress(Math.round(((i + 1) / Math.max(1, targets.length)) * 100), baseName);
-        }
-      }
-      return extracted;
-    }
-
-    document.getElementById("rom-file-input").addEventListener("change", async function (e) {
-      const files = Array.from(e.target.files || []);
-      e.target.value = "";
-      if (!files.length) return;
-
-      const totalIncomingBytes = files.reduce((sum, f) => sum + (f.size || 0), 0);
-
-      await runWithStorageGuard(totalIncomingBytes, async () => {
-        const overlay = document.getElementById("zip-progress-overlay");
-        const progFile = document.getElementById("zip-progress-file");
-        const progBar = document.getElementById("zip-progress-bar");
-        const progPct = document.getElementById("zip-progress-pct");
-
-        const newlySaved = [];
-        let biosSaved = false;
-
-        for (let fIdx = 0; fIdx < files.length; fIdx++) {
-          const file = files[fIdx];
-          const buf = await readFileToArrayBufferSafe(file);
-          const lowerName = file.name.toLowerCase();
-
-          if (lowerName === "neogeo.zip") {
-            state.neogeoBiosBuffer = buf;
-            await saveNeogeoBiosToDb(buf);
-            biosSaved = true;
-            continue;
-          }
-
-          if (lowerName.endsWith(".zip")) {
-            overlay.classList.remove("hidden");
-            const extractedList = await extractRomEntriesFromZip(buf, file.name, (pct, currentName) => {
-              progFile.textContent = `${file.name} → ${currentName}`;
-              progBar.style.width = `${pct}%`;
-              progPct.textContent = `${pct}%`;
-            });
-            overlay.classList.add("hidden");
-
-            for (const item of extractedList) {
-              if (item.fileName.toLowerCase() === "neogeo.zip") {
-                state.neogeoBiosBuffer = item.buffer;
-                await saveNeogeoBiosToDb(item.buffer);
-                biosSaved = true;
-                continue;
-              }
-              const romObj = {
-                id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-                name: item.name,
-                fileName: item.fileName,
-                core: item.core,
-                buffer: item.buffer
-              };
-              state.loadedRoms.push(romObj);
-              newlySaved.push(romObj);
-            }
-          } else {
-            let core = inferCoreFromFilename(file.name);
-            const byteExt = detectRomExtensionFromBytes(buf);
-            if (byteExt && !lowerName.endsWith("." + byteExt)) core = byteExt;
-
-            const romObj = {
-              id: `${Date.now()}_${fIdx}_${Math.random().toString(36).slice(2, 6)}`,
-              name: file.name.replace(/\.[^/.]+$/, ""),
-              fileName: file.name,
-              core,
-              buffer: buf
-            };
-            state.loadedRoms.push(romObj);
-            newlySaved.push(romObj);
-          }
-        }
-
-        if (newlySaved.length > 0) {
-          await saveRomsToDb(newlySaved);
-          const firstCore = newlySaved[0].core;
-          if (STATION_SYSTEMS.includes(firstCore) && firstCore !== "ipod") {
-            state.stationSystem = firstCore;
-            saveUserSettings();
-          }
-          const filtered = getFilteredSystemRoms();
-          state.stationIndex = Math.max(0, filtered.length - 1);
-          setStationMode("memory", false);
-          playConfirm();
-          showToast(newlySaved.length === 1 ? "ROM GUARDADA" : `${newlySaved.length} ROMS GUARDADAS`);
-        } else if (biosSaved) {
-          playConfirm();
-          showToast("BIOS NEOGEO GUARDADA");
-        }
-        refreshStorageMeterUI();
-      });
-    });
 
     function renderStationMemoryList() {
       const container = document.getElementById("station-rom-list");
       const badge = document.getElementById("station-count-badge");
-      const filtered = getFilteredSystemRoms();
-      const meta = CONSOLE_META[state.stationSystem] || CONSOLE_META.gb;
-
-      badge.textContent = `${filtered.length} ROMS`;
       container.innerHTML = "";
 
-      if (filtered.length === 0) {
+      const list = getFilteredSystemRoms();
+      badge.textContent = `${list.length} ROMS`;
+
+      if (list.length === 0) {
         container.innerHTML = `
-          <div class="flex-1 flex flex-col items-center justify-center text-center p-2 border border-dashed border-white/20 rounded">
-            <div class="pixel-font text-[6.5px] text-zinc-400 mb-1">SIN ROMS EN ${meta.title}</div>
-            <div class="text-[9px] text-zinc-400 mb-2">Carga un archivo o ve a Tienda de ROMs.</div>
-            <button type="button" onclick="triggerRomPicker()" class="px-2.5 py-1 bg-emerald-700 hover:bg-emerald-600 rounded pixel-font text-[6.5px] text-white">
-              + CARGAR ARCHIVO
+          <div class="flex-1 flex flex-col items-center justify-center text-center p-2 border border-dashed border-zinc-700 rounded">
+            <div class="text-[9.5px] font-bold text-zinc-300 mb-1">
+              ${state.searchQuery ? "Sin coincidencias." : `Sin ROMs de ${(CONSOLE_META[state.stationSystem]?.label || state.stationSystem)} en memoria.`}
+            </div>
+            <button type="button" onclick="triggerRomPicker()" class="mt-1 px-2.5 py-1 bg-emerald-700 text-white rounded pixel-font text-[6px]">
+              + CARGAR ROM / ISO / ZIP
             </button>
           </div>
         `;
         return;
       }
 
-      if (state.stationIndex >= filtered.length) state.stationIndex = 0;
+      if (state.stationIndex >= list.length) state.stationIndex = 0;
 
       let activeRow = null;
-      filtered.forEach((rom, idx) => {
+      list.forEach((rom, idx) => {
         const selected = idx === state.stationIndex;
         const row = document.createElement("div");
-        row.className = `cursor-pointer px-2 py-1 rounded border flex items-center justify-between gap-1.5 shrink-0 ${
-          selected ? "border-amber-400 bg-amber-950/70 text-amber-100" : "border-white/10 bg-zinc-900/80 text-zinc-200"
+        row.className = `p-1.5 rounded border flex items-center justify-between gap-1 shrink-0 ${
+          selected ? "border-amber-400 bg-amber-950/75 text-amber-100" : "border-zinc-800 bg-zinc-900/80 text-zinc-200"
         }`;
 
-        const info = document.createElement("div");
-        info.className = "truncate min-w-0";
-        info.innerHTML = `
-          <span class="pixel-font text-[5.5px] text-sky-300 mr-1">${rom.core.toUpperCase()}</span>
-          <span class="text-[10px] font-bold">${selected ? "▶ " : ""}${escapeHtml(rom.name)}</span>
+        const titleBtn = document.createElement("button");
+        titleBtn.type = "button";
+        titleBtn.className = "flex-1 text-left truncate flex items-center gap-1.5 min-w-0";
+        titleBtn.innerHTML = `
+          <span class="pixel-font text-[5.5px] px-1 py-0.5 rounded bg-sky-900 text-sky-200 shrink-0">${escapeHtml(rom.ext.toUpperCase())}</span>
+          <span class="text-[10px] font-bold truncate">${escapeHtml(rom.name)}</span>
         `;
+        titleBtn.onclick = () => {
+          state.stationIndex = idx;
+          updateStationMemoryHighlight();
+          launchStoredRom(rom);
+        };
 
         const delBtn = document.createElement("button");
         delBtn.type = "button";
+        delBtn.title = "Eliminar ROM";
         delBtn.className = "px-1.5 py-0.5 rounded bg-rose-900/80 hover:bg-rose-700 text-rose-200 pixel-font text-[5.5px] shrink-0";
         delBtn.textContent = "✕";
         delBtn.onclick = (ev) => {
           ev.stopPropagation();
           state.stationIndex = idx;
-          renderStationMemoryList();
-          openDeleteRomModal(rom);
+          promptDeleteRom(rom);
         };
 
-        row.onclick = () => {
-          state.stationIndex = idx;
-          renderStationMemoryList();
-          launchLoadedRom(rom);
-        };
-
-        row.appendChild(info);
+        row.appendChild(titleBtn);
         row.appendChild(delBtn);
         container.appendChild(row);
         if (selected) activeRow = row;
@@ -5003,46 +4814,75 @@
       centerElementInScrollContainer(container, activeRow);
     }
 
+    function updateStationMemoryHighlight() {
+      renderStationMemoryList();
+    }
+
+    /* ==================== TIENDA DE ROMS (DESCARGA 1X1 CON PROGRESO REAL) ==================== */
+    function getFilteredStoreCatalog() {
+      if (!state.searchQuery) return NEOGEO_CATALOG;
+      return NEOGEO_CATALOG.filter(item =>
+        item.title.toLowerCase().includes(state.searchQuery) ||
+        item.code.toLowerCase().includes(state.searchQuery)
+      );
+    }
+
+    function isCatalogItemDownloaded(code) {
+      return state.loadedRoms.some(r => r.core === "arcade" && (r.neoGeoCode === code || r.name.toLowerCase() === (NEOGEO_GAME_NAMES[code] || "").toLowerCase()));
+    }
+
     function renderStoreList() {
       const container = document.getElementById("store-rom-list");
       const badge = document.getElementById("station-count-badge");
-      const items = getFilteredStoreCatalog();
-      badge.textContent = `${items.length} JUEGOS`;
       container.innerHTML = "";
 
-      if (items.length === 0) {
-        container.innerHTML = `<div class="text-center text-[10px] text-zinc-400 py-6">Sin resultados en la tienda.</div>`;
+      const list = getFilteredStoreCatalog();
+      badge.textContent = `${list.length} JUEGOS`;
+
+      if (list.length === 0) {
+        container.innerHTML = `<div class="text-[10px] text-zinc-400 text-center py-6">No hay juegos con ese filtro.</div>`;
         return;
       }
 
-      if (state.storeIndex >= items.length) state.storeIndex = 0;
+      if (state.storeIndex >= list.length) state.storeIndex = 0;
 
       let activeRow = null;
-      items.forEach((item, idx) => {
+      list.forEach((item, idx) => {
         const selected = idx === state.storeIndex;
-        const alreadySaved = state.loadedRoms.some(r => r.core === "arcade" && r.fileName.toLowerCase() === item.fileName.toLowerCase());
-
+        const saved = isCatalogItemDownloaded(item.code);
         const row = document.createElement("div");
-        row.className = `cursor-pointer px-2 py-1 rounded border flex items-center justify-between gap-1.5 shrink-0 ${
-          selected ? "border-sky-400 bg-sky-950/70 text-sky-100" : "border-white/10 bg-zinc-900/80 text-zinc-200"
+        row.className = `p-1.5 rounded border flex items-center justify-between gap-1.5 shrink-0 ${
+          selected ? "border-sky-400 bg-sky-950/75 text-white" : "border-zinc-800 bg-zinc-900/80 text-zinc-200"
         }`;
 
-        row.innerHTML = `
-          <div class="truncate min-w-0">
-            <span class="pixel-font text-[5.5px] text-amber-300 mr-1">${item.code.toUpperCase()}</span>
-            <span class="text-[10px] font-bold">${selected ? "▶ " : ""}${escapeHtml(item.title)}</span>
-          </div>
-          <span class="pixel-font text-[5.5px] px-1.5 py-0.5 rounded shrink-0 ${
-            alreadySaved ? "bg-emerald-800 text-emerald-200" : "bg-sky-800 text-sky-100"
-          }">${alreadySaved ? "EN MEM" : "BAJAR"}</span>
+        const info = document.createElement("button");
+        info.type = "button";
+        info.className = "flex-1 text-left truncate min-w-0";
+        info.innerHTML = `
+          <div class="text-[10px] font-bold truncate">${escapeHtml(item.title)}</div>
+          <div class="text-[8px] text-zinc-400">${escapeHtml(item.fileName)}</div>
         `;
-
-        row.onclick = () => {
+        info.onclick = () => {
           state.storeIndex = idx;
           renderStoreList();
           downloadCatalogItemOneByOne(item);
         };
 
+        const actionBtn = document.createElement("button");
+        actionBtn.type = "button";
+        actionBtn.className = `px-2 py-1 rounded pixel-font text-[5.5px] shrink-0 ${
+          saved ? "bg-emerald-800 text-emerald-200" : "bg-sky-700 hover:bg-sky-600 text-white"
+        }`;
+        actionBtn.textContent = saved ? "GUARDADO" : "BAJAR";
+        actionBtn.onclick = (ev) => {
+          ev.stopPropagation();
+          state.storeIndex = idx;
+          renderStoreList();
+          downloadCatalogItemOneByOne(item);
+        };
+
+        row.appendChild(info);
+        row.appendChild(actionBtn);
         container.appendChild(row);
         if (selected) activeRow = row;
       });
@@ -5052,186 +4892,400 @@
 
     let activeStoreDownloadController = null;
 
-    async function downloadCatalogItemOneByOne(item) {
-      if (!item || activeStoreDownloadController) return;
-      const existing = state.loadedRoms.find(r => r.core === "arcade" && r.fileName.toLowerCase() === item.fileName.toLowerCase());
-      if (existing) {
-        state.stationSystem = "arcade";
-        saveUserSettings();
-        launchLoadedRom(existing);
-        return;
-      }
-
+    function setStoreDownloadProgress(titleText, receivedBytes, totalBytes) {
       const overlay = document.getElementById("store-download-overlay");
       const titleEl = document.getElementById("store-download-title");
       const bytesEl = document.getElementById("store-download-bytes");
       const barEl = document.getElementById("store-download-bar");
       const pctEl = document.getElementById("store-download-pct");
 
-      titleEl.textContent = item.title;
-      bytesEl.textContent = "Conectando...";
-      barEl.style.width = "0%";
-      pctEl.textContent = "0%";
       overlay.classList.remove("hidden");
+      if (titleText) titleEl.textContent = titleText;
 
+      if (totalBytes && totalBytes > 0) {
+        const pct = Math.min(100, Math.max(0, Math.round((receivedBytes / totalBytes) * 100)));
+        barEl.style.width = `${pct}%`;
+        pctEl.textContent = `${pct}%`;
+        bytesEl.textContent = `${formatBytesShort(receivedBytes)} / ${formatBytesShort(totalBytes)}`;
+      } else {
+        const pulsePct = Math.min(92, Math.max(8, Math.round(Math.log10(Math.max(1024, receivedBytes)) * 18)));
+        barEl.style.width = `${pulsePct}%`;
+        pctEl.textContent = "BAJANDO...";
+        bytesEl.textContent = `${formatBytesShort(receivedBytes)} / --`;
+      }
+    }
+
+    function hideStoreDownloadProgress() {
+      document.getElementById("store-download-overlay").classList.add("hidden");
+    }
+
+    async function fetchBufferWithProgress(url, titleText) {
+      if (activeStoreDownloadController) {
+        try { activeStoreDownloadController.abort(); } catch (_) {}
+      }
       const controller = new AbortController();
       activeStoreDownloadController = controller;
 
+      setStoreDownloadProgress(titleText, 0, 0);
       try {
-        const resp = await fetch(item.url, { signal: controller.signal });
+        const resp = await fetch(url, { signal: controller.signal });
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
 
-        const totalHeader = Number(resp.headers.get("content-length") || 0);
-        let finalBuffer = null;
+        const contentLengthHeader = resp.headers.get("content-length");
+        const totalBytes = contentLengthHeader ? parseInt(contentLengthHeader, 10) : 0;
 
-        if (resp.body && typeof resp.body.getReader === "function") {
-          const reader = resp.body.getReader();
-          const chunks = [];
-          let received = 0;
-
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (value) {
-              chunks.push(value);
-              received += value.length;
-              if (totalHeader > 0) {
-                const pct = Math.min(100, Math.round((received / totalHeader) * 100));
-                barEl.style.width = `${pct}%`;
-                pctEl.textContent = `${pct}%`;
-                bytesEl.textContent = `${formatBytesShort(received)} / ${formatBytesShort(totalHeader)}`;
-              } else {
-                const pulsePct = Math.min(92, 15 + ((chunks.length * 7) % 75));
-                barEl.style.width = `${pulsePct}%`;
-                pctEl.textContent = `${pulsePct}%`;
-                bytesEl.textContent = `${formatBytesShort(received)} descargados`;
-              }
-            }
-          }
-
-          const merged = new Uint8Array(received);
-          let offset = 0;
-          for (const ch of chunks) {
-            merged.set(ch, offset);
-            offset += ch.length;
-          }
-          finalBuffer = merged.buffer;
-        } else {
-          finalBuffer = await resp.arrayBuffer();
+        if (!resp.body || typeof resp.body.getReader !== "function") {
+          const buf = await resp.arrayBuffer();
+          setStoreDownloadProgress(titleText, buf.byteLength, buf.byteLength);
+          return buf;
         }
 
-        barEl.style.width = "100%";
-        pctEl.textContent = "100%";
-        bytesEl.textContent = `${formatBytesShort(finalBuffer.byteLength)} listos`;
+        const reader = resp.body.getReader();
+        const chunks = [];
+        let received = 0;
 
-        await new Promise(r => setTimeout(r, 120));
-        overlay.classList.add("hidden");
-        activeStoreDownloadController = null;
-
-        const savedOk = await runWithStorageGuard(finalBuffer.byteLength, async () => {
-          const romObj = {
-            id: `store_${item.code}_${Date.now()}`,
-            name: item.title,
-            fileName: item.fileName,
-            core: "arcade",
-            buffer: finalBuffer
-          };
-          state.loadedRoms.push(romObj);
-          await saveRomsToDb([romObj]);
-          state.stationSystem = "arcade";
-          saveUserSettings();
-          refreshStorageMeterUI();
-          playConfirm();
-          showToast("DESCARGA COMPLETA");
-          launchLoadedRom(romObj);
-        });
-
-        if (!savedOk) {
-          showToast("LIBERA ESPACIO (<80%)");
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            chunks.push(value);
+            received += value.byteLength;
+            setStoreDownloadProgress(titleText, received, totalBytes);
+          }
         }
-      } catch (err) {
-        overlay.classList.add("hidden");
-        activeStoreDownloadController = null;
-        if (err && err.name === "AbortError") {
-          showToast("DESCARGA CANCELADA");
-        } else {
-          showToast("ERROR AL DESCARGAR ROM");
+
+        const merged = new Uint8Array(received);
+        let offset = 0;
+        for (const chunk of chunks) {
+          merged.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        setStoreDownloadProgress(titleText, received, totalBytes || received);
+        return merged.buffer;
+      } finally {
+        if (activeStoreDownloadController === controller) {
+          activeStoreDownloadController = null;
         }
       }
     }
 
+    async function downloadCatalogItemOneByOne(item) {
+      if (!item) return;
+      ensureAudio();
+
+      const existing = state.loadedRoms.find(r => r.core === "arcade" && (r.neoGeoCode === item.code || r.name.toLowerCase() === item.title.toLowerCase()));
+      if (existing) {
+        state.stationSystem = "arcade";
+        setStationMode("memory", false);
+        const filtered = getFilteredSystemRoms();
+        const idx = filtered.findIndex(r => r.id === existing.id);
+        state.stationIndex = idx >= 0 ? idx : 0;
+        renderStationMemoryList();
+        showToast("YA GUARDADO EN MEMORIA");
+        return;
+      }
+
+      try {
+        const buffer = await fetchBufferWithProgress(item.url, `${item.title} (${item.fileName})`);
+        hideStoreDownloadProgress();
+
+        if (!buffer || buffer.byteLength < 64) {
+          showToast("ARCHIVO VACÍO O NO DISPONIBLE");
+          return;
+        }
+
+        const saveAction = async () => {
+          const romRecord = {
+            id: `rom_arcade_${item.code}_${Date.now()}`,
+            name: item.title,
+            core: "arcade",
+            ext: "zip",
+            isArcadeZip: true,
+            neoGeoCode: item.code,
+            buffer
+          };
+          state.loadedRoms.push(romRecord);
+          await saveRomsToDb([romRecord]);
+          refreshStorageMeterUI();
+          playConfirm();
+          showToast(`GUARDADO: ${item.title.toUpperCase()}`);
+          state.stationSystem = "arcade";
+          setStationMode("memory", false);
+          const filtered = getFilteredSystemRoms();
+          const idx = filtered.findIndex(r => r.id === romRecord.id);
+          state.stationIndex = idx >= 0 ? idx : 0;
+          renderStationMemoryList();
+        };
+
+        await runWithStorageGuard(buffer.byteLength, saveAction);
+      } catch (err) {
+        hideStoreDownloadProgress();
+        if (err && err.name === "AbortError") {
+          showToast("DESCARGA CANCELADA");
+        } else {
+          showToast("ERROR AL BAJAR • SUBE TU ZIP");
+        }
+      }
+    }
+
+    /* ==================== JUEGA DIFERENTE ==================== */
     function renderDifferentLinksList() {
       const container = document.getElementById("different-links-list");
       container.innerHTML = "";
-      if (state.customLinks.length === 0) {
-        container.innerHTML = `<div class="text-center text-[9.5px] text-zinc-400 py-5">Sin juegos directos configurados.</div>`;
-        return;
-      }
+
       if (state.differentIndex >= state.customLinks.length) state.differentIndex = 0;
 
       let activeRow = null;
       state.customLinks.forEach((lnk, idx) => {
         const selected = idx === state.differentIndex;
         const row = document.createElement("div");
-        row.className = `cursor-pointer px-2 py-1.5 rounded border flex items-center justify-between gap-1.5 shrink-0 ${
-          selected ? "border-emerald-400 bg-emerald-950/70 text-emerald-100" : "border-white/10 bg-zinc-900/80 text-zinc-200"
+        row.className = `p-1.5 rounded border flex items-center justify-between gap-1 shrink-0 ${
+          selected ? "border-emerald-400 bg-emerald-950/70 text-emerald-100" : "border-zinc-800 bg-zinc-900/80 text-zinc-200"
         }`;
-        row.innerHTML = `
-          <div class="truncate min-w-0">
-            <span class="pixel-font text-[5.5px] text-emerald-300 mr-1">PLAY</span>
-            <span class="text-[10px] font-bold">${selected ? "▶ " : ""}${escapeHtml(lnk.name)}</span>
-          </div>
-          <span class="pixel-font text-[5.5px] px-1.5 py-0.5 rounded bg-emerald-800 text-emerald-100 shrink-0">JUGAR</span>
+
+        const openBtn = document.createElement("button");
+        openBtn.type = "button";
+        openBtn.className = "flex-1 text-left truncate min-w-0";
+        openBtn.innerHTML = `
+          <div class="text-[10px] font-bold truncate">${escapeHtml(lnk.name)}</div>
+          <div class="text-[7.5px] text-zinc-400 truncate">${escapeHtml(lnk.embedUrl)}</div>
         `;
-        row.onclick = () => {
+        openBtn.onclick = () => {
           state.differentIndex = idx;
           renderDifferentLinksList();
           launchEmbedGame(lnk);
         };
+
+        row.appendChild(openBtn);
         container.appendChild(row);
         if (selected) activeRow = row;
       });
+
       centerElementInScrollContainer(container, activeRow);
     }
 
-    function launchEmbedGame(linkObj) {
-      const safeUrl = normalizeEmbedInput(linkObj && (linkObj.embedUrl || linkObj.url));
-      if (!safeUrl) {
-        showToast("URL NO VÁLIDA");
-        return;
-      }
-      stopDpadRepeat();
+    function launchEmbedGame(entry) {
+      if (!entry || !entry.embedUrl) return;
+      ensureAudio();
       stopAllLoops();
-      destroyEmulatorInstance();
       state.currentRom = null;
-      state.currentEmbedGame = { ...linkObj, embedUrl: safeUrl };
+      state.currentEmbedGame = entry;
       setGameFullscreenView(true);
       switchScreen("emu");
-      document.getElementById("emu-status-overlay").classList.add("hidden");
 
       const holder = document.getElementById("emu-holder");
+      const overlay = document.getElementById("emu-status-overlay");
+      overlay.classList.add("hidden");
       holder.innerHTML = `
         <iframe
-          src="${escapeHtml(safeUrl)}"
+          src="${escapeHtml(entry.embedUrl)}"
           class="w-full h-full border-0 bg-black"
-          allow="autoplay; fullscreen; gamepad"
+          allow="fullscreen; autoplay; gamepad"
+          allowfullscreen
           referrerpolicy="no-referrer-when-downgrade"
-          allowfullscreen>
-        </iframe>
+        ></iframe>
       `;
       playConfirm();
     }
 
-    /* ==================== MODAL BORRAR ROM / CANCIÓN ==================== */
+    /* ==================== CARGA DE ROMS Y DESCOMPRESIÓN ZIP (SIN ROMPER ARCADE) ==================== */
+    function triggerRomPicker() {
+      ensureAudio();
+      const input = document.getElementById("rom-file-input");
+      input.value = "";
+      input.click();
+    }
+
+    function inferCoreFromExtension(ext) {
+      const e = (ext || "").toLowerCase();
+      if (e === "gb") return "gb";
+      if (e === "gbc") return "gbc";
+      if (e === "gba") return "gba";
+      if (e === "nes") return "nes";
+      if (e === "sfc" || e === "smc") return "snes";
+      if (e === "iso" || e === "cso" || e === "pbp") return "psp";
+      if (e === "zip") return "arcade";
+      return "gb";
+    }
+
+    function isArcadeZipArchive(fileName, targetCore, buffer) {
+      const lower = String(fileName || "").toLowerCase();
+      if (!lower.endsWith(".zip")) return false;
+      if (targetCore === "arcade") return true;
+      const neo = detectNeoGeoGameFromFilename(lower);
+      if (neo.matched) return true;
+      if (lower.includes("neogeo") || lower.includes("mame") || lower.includes("fbneo")) return true;
+      return false;
+    }
+
+    function setZipProgress(fileName, pct) {
+      const overlay = document.getElementById("zip-progress-overlay");
+      const fileEl = document.getElementById("zip-progress-file");
+      const barEl = document.getElementById("zip-progress-bar");
+      const pctEl = document.getElementById("zip-progress-pct");
+      const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+      overlay.classList.remove("hidden");
+      fileEl.textContent = fileName || "Extrayendo...";
+      barEl.style.width = `${clamped}%`;
+      pctEl.textContent = `${clamped}%`;
+    }
+
+    function hideZipProgress() {
+      document.getElementById("zip-progress-overlay").classList.add("hidden");
+    }
+
+    async function extractRomEntriesFromZipBuffer(zipBuffer, fallbackCore, originalZipName) {
+      if (!window.JSZip) throw new Error("JSZip no disponible");
+      const zip = await JSZip.loadAsync(zipBuffer);
+      const validExts = ["gb", "gbc", "gba", "nes", "sfc", "smc", "iso", "cso", "pbp", "zip"];
+      const entries = [];
+      const filesList = Object.values(zip.files).filter(f => !f.dir);
+
+      for (let i = 0; i < filesList.length; i++) {
+        const f = filesList[i];
+        const baseName = f.name.split("/").pop();
+        const ext = (baseName.split(".").pop() || "").toLowerCase();
+        setZipProgress(baseName, ((i + 0.5) / Math.max(1, filesList.length)) * 100);
+        if (validExts.includes(ext)) {
+          const buf = await f.async("arraybuffer");
+          const cleanName = baseName.replace(/\.[^/.]+$/, "");
+          const neo = detectNeoGeoGameFromFilename(baseName);
+          const core = (ext === "zip" || neo.matched) ? "arcade" : (fallbackCore || inferCoreFromExtension(ext));
+          entries.push({
+            name: neo.matched ? neo.title : cleanName,
+            core,
+            ext,
+            isArcadeZip: ext === "zip" && core === "arcade",
+            neoGeoCode: neo.matched ? neo.code : null,
+            buffer: buf
+          });
+        }
+        setZipProgress(baseName, ((i + 1) / Math.max(1, filesList.length)) * 100);
+      }
+
+      if (entries.length === 0 && originalZipName) {
+        const cleanZip = originalZipName.replace(/\.zip$/i, "");
+        const neo = detectNeoGeoGameFromFilename(originalZipName);
+        entries.push({
+          name: neo.matched ? neo.title : cleanZip,
+          core: fallbackCore || "arcade",
+          ext: "zip",
+          isArcadeZip: (fallbackCore || "arcade") === "arcade",
+          neoGeoCode: neo.matched ? neo.code : null,
+          buffer: zipBuffer
+        });
+      }
+      return entries;
+    }
+
+    document.getElementById("rom-file-input").addEventListener("change", async function (e) {
+      const files = Array.from(e.target.files || []);
+      e.target.value = "";
+      if (!files.length) return;
+
+      const targetCore = STATION_SYSTEMS.includes(state.stationSystem) && state.stationSystem !== "ipod"
+        ? state.stationSystem
+        : "gb";
+
+      const prepared = [];
+      let totalIncomingBytes = 0;
+
+      try {
+        for (const file of files) {
+          const buffer = await readFileToArrayBufferSafe(file);
+          const ext = (file.name.split(".").pop() || "").toLowerCase();
+          const cleanName = file.name.replace(/\.[^/.]+$/, "");
+
+          if (ext === "zip") {
+            const neo = detectNeoGeoGameFromFilename(file.name);
+            if (isArcadeZipArchive(file.name, targetCore, buffer)) {
+              const entry = {
+                name: neo.matched ? neo.title : cleanName,
+                core: "arcade",
+                ext: "zip",
+                isArcadeZip: true,
+                neoGeoCode: neo.matched ? neo.code : null,
+                buffer
+              };
+              prepared.push(entry);
+              totalIncomingBytes += buffer.byteLength;
+            } else {
+              const extracted = await extractRomEntriesFromZipBuffer(buffer, targetCore, file.name);
+              for (const ex of extracted) {
+                prepared.push(ex);
+                totalIncomingBytes += ex.buffer.byteLength;
+              }
+            }
+          } else {
+            const core = inferCoreFromExtension(ext) === "gb" && targetCore !== "gb" ? targetCore : inferCoreFromExtension(ext);
+            prepared.push({
+              name: cleanName,
+              core,
+              ext: ext || core,
+              isArcadeZip: false,
+              neoGeoCode: null,
+              buffer
+            });
+            totalIncomingBytes += buffer.byteLength;
+          }
+        }
+      } catch (_) {
+        hideZipProgress();
+        showToast("ERROR AL LEER ARCHIVO");
+        return;
+      }
+
+      hideZipProgress();
+      if (!prepared.length) {
+        showToast("ARCHIVO NO COMPATIBLE");
+        return;
+      }
+
+      const commitPreparedRoms = async () => {
+        const addedRecords = [];
+        for (const item of prepared) {
+          const rec = {
+            id: `rom_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            name: item.name,
+            core: item.core,
+            ext: item.ext,
+            isArcadeZip: Boolean(item.isArcadeZip),
+            neoGeoCode: item.neoGeoCode || null,
+            buffer: item.buffer
+          };
+          state.loadedRoms.push(rec);
+          addedRecords.push(rec);
+        }
+
+        await saveRomsToDb(addedRecords);
+        const firstCore = addedRecords[0].core;
+        if (STATION_SYSTEMS.includes(firstCore) && firstCore !== "ipod") {
+          state.stationSystem = firstCore;
+          saveUserSettings();
+        }
+        setStationMode("memory", false);
+        const filtered = getFilteredSystemRoms();
+        const lastAdded = addedRecords[addedRecords.length - 1];
+        const foundIdx = filtered.findIndex(r => r.id === lastAdded.id);
+        state.stationIndex = foundIdx >= 0 ? foundIdx : Math.max(0, filtered.length - 1);
+        renderStationMemoryList();
+        refreshStorageMeterUI();
+        playConfirm();
+        showToast(addedRecords.length === 1 ? `CARGADO: ${addedRecords[0].name.toUpperCase()}` : `CARGADOS ${addedRecords.length} JUEGOS`);
+      };
+
+      await runWithStorageGuard(totalIncomingBytes, commitPreparedRoms);
+    });
+
+    /* ==================== ELIMINAR ROM CON CONFIRMACIÓN (✓ / ✕) ==================== */
     let pendingDeleteRom = null;
 
-    function openDeleteRomModal(rom) {
+    function promptDeleteRom(rom) {
+      if (!rom) return;
       pendingDeleteRom = rom;
-      state.deleteModalChoiceIndex = 0;
       document.getElementById("delete-modal-title").textContent = "¿ELIMINAR ROM?";
       document.getElementById("delete-rom-name").textContent = rom.name;
       document.getElementById("delete-rom-modal").classList.remove("hidden");
-      updateDeleteModalHighlight();
       playBlip();
     }
 
@@ -5244,32 +5298,38 @@
       if (withSound) playBlip();
     }
 
-    document.getElementById("btn-confirm-delete").onclick = async function () {
-      if (pendingDeleteIpodTrack) {
-        await confirmDeletePendingIpodTrack();
-        return;
-      }
+    document.getElementById("btn-confirm-delete").addEventListener("click", async () => {
+      if (await confirmDeletePendingIpodTrack()) return;
       if (!pendingDeleteRom) return;
       const targetId = pendingDeleteRom.id;
       state.loadedRoms = state.loadedRoms.filter(r => r.id !== targetId);
       await deleteRomFromDb(targetId);
-      closeDeleteModal(false);
+      pendingDeleteRom = null;
+      document.getElementById("delete-rom-modal").classList.add("hidden");
       renderStationMemoryList();
       refreshStorageMeterUI();
       playConfirm();
       showToast("ROM ELIMINADA");
-    };
+    });
 
-    document.getElementById("btn-cancel-delete").onclick = function () {
+    document.getElementById("btn-cancel-delete").addEventListener("click", () => {
       if (pendingDeleteIpodTrack) {
         cancelDeletePendingIpodTrack();
         return;
       }
       closeDeleteModal(true);
-    };
+    });
 
-    /* ==================== EMULADOR DE CARTUCHOS (EMULATORJS) ==================== */
-    let ejsScriptEl = null;
+    /* ==================== EMULADOR DE CARTUCHOS (EMULATORJS EN PANTALLA COMPLETA) ==================== */
+    function mapCoreToEjs(rom) {
+      if (rom.core === "arcade" || rom.ext === "zip" || rom.isArcadeZip) return "fbneo";
+      if (rom.core === "psp" || ["iso", "cso", "pbp"].includes(rom.ext)) return "psp";
+      if (rom.core === "gba" || rom.ext === "gba") return "gba";
+      if (rom.core === "gbc" || rom.ext === "gbc") return "gbc";
+      if (rom.core === "nes" || rom.ext === "nes") return "nes";
+      if (rom.core === "snes" || ["sfc", "smc"].includes(rom.ext)) return "snes";
+      return "gb";
+    }
 
     function destroyEmulatorInstance() {
       try {
@@ -5282,114 +5342,103 @@
           window.EJS_emulator.exit();
         }
       } catch (_) {}
-      try { delete window.EJS_emulator; } catch (_) { window.EJS_emulator = undefined; }
-      if (ejsScriptEl && ejsScriptEl.parentNode) {
-        ejsScriptEl.parentNode.removeChild(ejsScriptEl);
-      }
-      ejsScriptEl = null;
+      window.EJS_emulator = null;
       const holder = document.getElementById("emu-holder");
       if (holder) holder.innerHTML = "";
+      document.querySelectorAll('script[src*="emulator.min.js"], script[src*="loader.js"]').forEach(s => {
+        if (s.src && s.src.includes("emulatorjs")) s.remove();
+      });
     }
 
-    function mapCoreToEjs(core) {
-      if (core === "gb") return "gb";
-      if (core === "gbc") return "gbc";
-      if (core === "gba") return "gba";
-      if (core === "nes") return "nes";
-      if (core === "snes") return "snes";
-      if (core === "psp") return "psp";
-      if (core === "arcade") return "arcade";
-      return "gb";
-    }
-
-    function showEmulatorError(title, msg) {
-      document.getElementById("emu-status-title").textContent = title;
-      document.getElementById("emu-status-msg").textContent = msg;
-      document.getElementById("emu-status-overlay").classList.remove("hidden");
-    }
-
-    async function launchLoadedRom(rom) {
-      stopDpadRepeat();
+    function launchStoredRom(rom) {
+      if (!rom || !rom.buffer) return;
+      ensureAudio();
       stopAllLoops();
-      destroyEmulatorInstance();
       state.currentEmbedGame = null;
       state.currentRom = rom;
       setGameFullscreenView(true);
       switchScreen("emu");
-      document.getElementById("emu-status-overlay").classList.add("hidden");
+      startEmulatorForCurrentRom();
+    }
+
+    function retryCurrentRom() {
+      if (state.currentEmbedGame) {
+        launchEmbedGame(state.currentEmbedGame);
+        return;
+      }
+      if (!state.currentRom) return;
+      startEmulatorForCurrentRom();
+    }
+
+    function backFromEmulatorToStation() {
+      destroyEmulatorInstance();
+      setGameFullscreenView(false);
+      switchScreen("station");
+      setStationMode(state.stationMode === "store" ? "store" : "memory", false);
+    }
+
+    function startEmulatorForCurrentRom() {
+      const rom = state.currentRom;
+      if (!rom || !rom.buffer) return;
 
       const holder = document.getElementById("emu-holder");
-      const targetDiv = document.createElement("div");
-      targetDiv.id = "ejs-game-target";
-      targetDiv.className = "w-full h-full";
-      holder.appendChild(targetDiv);
+      const overlay = document.getElementById("emu-status-overlay");
+      const titleEl = document.getElementById("emu-status-title");
+      const msgEl = document.getElementById("emu-status-msg");
 
-      const ejsCore = mapCoreToEjs(rom.core);
+      destroyEmulatorInstance();
+      overlay.classList.add("hidden");
+
+      const ejsCore = mapCoreToEjs(rom);
+      const ext = rom.ext || (ejsCore === "fbneo" ? "zip" : "rom");
+      const fileName = `${(rom.neoGeoCode || rom.name || "rom").replace(/[^a-zA-Z0-9_-]/g, "_")}.${ext}`;
       const blob = new Blob([rom.buffer], { type: "application/octet-stream" });
-      const romUrl = URL.createObjectURL(blob);
+      const blobUrl = URL.createObjectURL(blob);
 
-      const loaderCfg = (window.SimboxxLoader && typeof window.SimboxxLoader.getConfig === "function")
-        ? window.SimboxxLoader.getConfig()
-        : null;
-      const rawBase = (loaderCfg && loaderCfg.primaryBaseUrl) || EJS_CDN_BASE;
-      const normalizedBase = rawBase.endsWith("/") ? rawBase : `${rawBase}/`;
+      holder.innerHTML = `<div id="ejs-game-target" class="w-full h-full"></div>`;
 
       window.EJS_player = "#ejs-game-target";
       window.EJS_core = ejsCore;
       window.EJS_gameName = rom.name;
-      window.EJS_gameUrl = romUrl;
-      window.EJS_pathtodata = normalizedBase;
+      window.EJS_gameUrl = blobUrl;
+      window.EJS_pathtodata = EJS_CDN_BASE;
       window.EJS_startOnLoaded = true;
+      window.EJS_disableDatabases = true;
       window.EJS_volume = state.muted ? 0 : 1;
-      window.EJS_backgroundColor = "#000000";
-      window.EJS_AdUrl = "";
-      window.EJS_AdMode = 0;
-      window.EJS_onGameStart = function () {
+      window.EJS_language = "es-ES";
+      window.EJS_onGameStart = () => {
+        overlay.classList.add("hidden");
         setTimeout(() => {
-          try {
-            if (window.EJS_emulator && typeof window.EJS_emulator.setVolume === "function") {
-              window.EJS_emulator.setVolume(state.muted ? 0 : 1);
-            }
-          } catch (_) {}
-        }, 250);
+          try { URL.revokeObjectURL(blobUrl); } catch (_) {}
+        }, 4000);
       };
-
-      if (rom.core === "arcade" && state.neogeoBiosBuffer) {
-        const biosBlob = new Blob([state.neogeoBiosBuffer], { type: "application/zip" });
-        window.EJS_biosUrl = URL.createObjectURL(biosBlob);
-      } else {
-        window.EJS_biosUrl = "";
-      }
 
       const script = document.createElement("script");
-      script.src = `${normalizedBase}loader.js`;
+      script.src = `${EJS_CDN_BASE}loader.js`;
       script.async = true;
-      script.onerror = function () {
-        showEmulatorError("SIN CONEXIÓN AL NÚCLEO", "No se pudo cargar el motor de emulación desde la red.");
+      script.onerror = () => {
+        overlay.classList.remove("hidden");
+        titleEl.textContent = "SIN CONEXIÓN AL NÚCLEO";
+        msgEl.textContent = `No se pudo cargar el motor de ${ejsCore.toUpperCase()} (${rom.name}). Revisa tu conexión o reintenta.`;
       };
-      ejsScriptEl = script;
-      document.body.appendChild(script);
+      holder.appendChild(script);
+      playConfirm();
     }
 
-    function retryCurrentRom() {
-      if (state.currentEmbedGame) launchEmbedGame(state.currentEmbedGame);
-      else if (state.currentRom) launchLoadedRom(state.currentRom);
+    /* ==================== CONFIRMACIÓN PARA SALIR DE JUEGOS ==================== */
+    function isInActiveGame() {
+      return state.powered && !state.booting && (
+        state.currentScreen === "invaders" ||
+        state.currentScreen === "snake" ||
+        state.currentScreen === "emu"
+      );
     }
 
-    function backFromEmulatorToStation() {
-      setGameFullscreenView(false);
-      destroyEmulatorInstance();
-      state.currentRom = null;
-      state.currentEmbedGame = null;
-      openStationView(state.stationSystem);
-    }
-
-    /* ==================== SALIR DE JUEGO CON CONFIRMACIÓN ==================== */
     function requestExitGame() {
-      if (state.exitModalOpen) return;
+      if (!isInActiveGame()) return;
       state.exitModalOpen = true;
-      try { wiiBgmAudioEl.pause(); } catch (_) {}
       document.getElementById("exit-game-modal").classList.remove("hidden");
+      syncWiiBackgroundMusic();
       playBlip();
     }
 
@@ -5407,24 +5456,17 @@
     }
 
     function exitCurrentGame() {
+      const fromEmu = state.currentScreen === "emu";
+      const returnStationMode = state.stationMode === "store" ? "store" : "memory";
       stopDpadRepeat();
       stopAllLoops();
       destroyEmulatorInstance();
       setGameFullscreenView(false);
-      setIpodShellActive(false);
       state.currentRom = null;
       state.currentEmbedGame = null;
-      if (!state.powered) {
-        switchScreen("off");
-        return;
-      }
-      if (state.currentScreen === "station" && state.stationMode === "carousel") {
-        switchScreen("menu");
-        updateMenuHighlight();
-      } else if (state.currentScreen === "station") {
-        setStationMode("carousel", false);
-      } else if (state.currentScreen === "emu") {
-        openStationView(state.stationSystem);
+      if (fromEmu) {
+        switchScreen("station");
+        setStationMode(returnStationMode, false);
       } else {
         switchScreen("menu");
         updateMenuHighlight();
@@ -5433,361 +5475,265 @@
     }
 
     /* ==================== JUEGO 1: SPACE INVADERS 8-BIT ==================== */
-    let invLoop = null;
-    let invState = null;
     const invCanvas = document.getElementById("invaders-canvas");
     const invCtx = invCanvas.getContext("2d", { alpha: false });
+    let invLoop = null;
+    let invState = null;
 
     function startSpaceInvaders() {
-      switchScreen("invaders");
       stopAllLoops();
+      switchScreen("invaders");
       const m = updateCachedCanvasSize(invCanvas, canvasMetrics.inv, 240, 200);
-      const cw = m.w;
-      const ch = m.h;
+      const w = m.w;
+      const h = m.h;
       const dpr = m.dpr;
 
       invState = {
-        cw, ch, dpr,
-        playerX: cw * 0.5,
-        playerW: Math.max(18, 22 * dpr),
-        playerH: Math.max(8, 10 * dpr),
-        speed: Math.max(2.6, 3.2 * dpr),
-        bullets: [],
-        enemyBullets: [],
+        w, h, dpr,
+        playerX: w / 2,
+        playerY: h - 22 * dpr,
+        playerW: 18 * dpr,
+        playerH: 10 * dpr,
+        bullet: null,
+        enemyBullet: null,
         enemies: [],
         enemyDir: 1,
         enemyStepTimer: 0,
-        enemyFireTimer: 0,
-        ufo: null,
-        ufoTimer: 320,
         score: 0,
         wave: 1,
-        lives: 3,
         gameOver: false,
-        fireCooldown: 0
+        lastTick: performance.now()
       };
 
-      buildInvadersWave(1);
-
-      const step = () => {
-        if (state.currentScreen !== "invaders" || state.exitModalOpen) return;
-        updateSpaceInvaders();
-        drawSpaceInvaders();
-        invLoop = requestAnimationFrame(step);
-      };
-      invLoop = requestAnimationFrame(step);
+      spawnInvadersWave();
+      invLoop = requestAnimationFrame(loopSpaceInvaders);
     }
 
-    function buildInvadersWave(waveNum) {
-      const { cw, ch, dpr } = invState;
+    function spawnInvadersWave() {
       invState.enemies = [];
-      invState.bullets = [];
-      invState.enemyBullets = [];
-      invState.enemyDir = 1;
-      invState.enemyStepTimer = 0;
-
       const rows = 4;
       const cols = 7;
-      const ew = Math.max(12, 14 * dpr);
-      const eh = Math.max(9, 10 * dpr);
-      const gapX = Math.max(5, 6 * dpr);
-      const gapY = Math.max(5, 6 * dpr);
-      const totalW = cols * ew + (cols - 1) * gapX;
-      const startX = Math.max(8 * dpr, (cw - totalW) * 0.5);
-      const startY = Math.min(ch * 0.42, Math.max(22 * dpr, (waveNum - 1) * 6 * dpr + 22 * dpr));
+      const padX = 6 * invState.dpr;
+      const padY = 6 * invState.dpr;
+      const ew = Math.min(18 * invState.dpr, (invState.w - 40 * invState.dpr) / cols - padX);
+      const eh = 10 * invState.dpr;
+      const startX = (invState.w - cols * (ew + padX)) / 2;
+      const startY = 26 * invState.dpr;
 
       for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {
           invState.enemies.push({
-            x: startX + c * (ew + gapX),
-            y: startY + r * (eh + gapY),
+            x: startX + c * (ew + padX),
+            y: startY + r * (eh + padY),
             w: ew,
             h: eh,
-            row: r,
-            alive: true
+            alive: true,
+            row: r
           });
         }
       }
+      invState.enemyDir = 1;
     }
 
     function fireInvaderBullet() {
-      if (!invState || invState.gameOver || invState.fireCooldown > 0) return;
-      if (invState.bullets.length >= 3) return;
-      const { playerX, ch, dpr } = invState;
-      invState.bullets.push({
-        x: playerX,
-        y: ch - 24 * dpr,
-        vy: -Math.max(5, 6.2 * dpr)
-      });
-      invState.fireCooldown = 11;
-      playTone(920, 0.045, "square", 0, 0.08);
+      if (!invState || invState.gameOver || invState.bullet) return;
+      invState.bullet = {
+        x: invState.playerX,
+        y: invState.playerY - 4 * invState.dpr,
+        w: 2.5 * invState.dpr,
+        h: 7 * invState.dpr
+      };
+      playTone(920, 0.06, "square", 0, 0.08);
     }
 
-    function updateSpaceInvaders() {
-      const s = invState;
-      if (!s) return;
-      if (s.fireCooldown > 0) s.fireCooldown--;
+    function loopSpaceInvaders(now) {
+      if (state.currentScreen !== "invaders" || !invState) return;
+      const dt = Math.min(0.05, (now - invState.lastTick) / 1000);
+      invState.lastTick = now;
 
-      if (s.gameOver) {
-        if (state.pressedKeys.has("A") || state.pressedKeys.has("START")) {
-          state.pressedKeys.delete("A");
-          state.pressedKeys.delete("START");
-          startSpaceInvaders();
+      const { w, h, dpr } = invState;
+
+      if (!invState.gameOver) {
+        const speed = 135 * dpr;
+        if (state.pressedKeys.has("LEFT")) invState.playerX -= speed * dt;
+        if (state.pressedKeys.has("RIGHT")) invState.playerX += speed * dt;
+        invState.playerX = Math.max(invState.playerW / 2 + 4 * dpr, Math.min(w - invState.playerW / 2 - 4 * dpr, invState.playerX));
+
+        if (invState.bullet) {
+          invState.bullet.y -= 240 * dpr * dt;
+          if (invState.bullet.y < 0) invState.bullet = null;
         }
-        return;
-      }
 
-      if (state.pressedKeys.has("LEFT")) s.playerX -= s.speed;
-      if (state.pressedKeys.has("RIGHT")) s.playerX += s.speed;
-      const margin = s.playerW * 0.5 + 6 * s.dpr;
-      s.playerX = Math.max(margin, Math.min(s.cw - margin, s.playerX));
-
-      if (state.pressedKeys.has("A") || state.pressedKeys.has("UP")) {
-        fireInvaderBullet();
-      }
-
-      for (let i = s.bullets.length - 1; i >= 0; i--) {
-        s.bullets[i].y += s.bullets[i].vy;
-        if (s.bullets[i].y < 0) s.bullets.splice(i, 1);
-      }
-
-      if (!s.ufo) {
-        s.ufoTimer--;
-        if (s.ufoTimer <= 0) {
-          const fromLeft = Math.random() < 0.5;
-          s.ufo = {
-            x: fromLeft ? -18 * s.dpr : s.cw + 18 * s.dpr,
-            y: 12 * s.dpr,
-            w: 18 * s.dpr,
-            h: 7 * s.dpr,
-            vx: (fromLeft ? 1 : -1) * Math.max(1.3, 1.7 * s.dpr),
-            pts: [50, 100, 150, 300][Math.floor(Math.random() * 4)]
-          };
-          s.ufoTimer = 460 + Math.floor(Math.random() * 240);
-        }
-      } else {
-        s.ufo.x += s.ufo.vx;
-        if (s.ufo.x < -26 * s.dpr || s.ufo.x > s.cw + 26 * s.dpr) {
-          s.ufo = null;
-        }
-      }
-
-      for (let bIdx = s.bullets.length - 1; bIdx >= 0; bIdx--) {
-        const b = s.bullets[bIdx];
-        if (s.ufo && b.x >= s.ufo.x && b.x <= s.ufo.x + s.ufo.w && b.y >= s.ufo.y && b.y <= s.ufo.y + s.ufo.h) {
-          s.score += s.ufo.pts;
-          s.bullets.splice(bIdx, 1);
-          s.ufo = null;
-          playTone(1320, 0.08, "triangle", 0, 0.11);
-        }
-      }
-
-      const aliveEnemies = s.enemies.filter(e => e.alive);
-      if (aliveEnemies.length === 0) {
-        s.wave += 1;
-        playConfirm();
-        buildInvadersWave(s.wave);
-        return;
-      }
-
-      const stepInterval = Math.max(7, 22 - (s.wave - 1) * 2 - Math.floor((28 - aliveEnemies.length) * 0.4));
-      s.enemyStepTimer++;
-      if (s.enemyStepTimer >= stepInterval) {
-        s.enemyStepTimer = 0;
-        const stepX = (4.5 + s.wave * 0.6) * s.dpr * s.enemyDir;
-        let hitEdge = false;
-        for (const e of aliveEnemies) {
-          const nx = e.x + stepX;
-          if (nx <= 6 * s.dpr || nx + e.w >= s.cw - 6 * s.dpr) {
-            hitEdge = true;
-            break;
-          }
-        }
-        if (hitEdge) {
-          s.enemyDir *= -1;
-          for (const e of aliveEnemies) {
-            e.y += 7 * s.dpr;
-            if (e.y + e.h >= s.ch - 26 * s.dpr) {
-              s.gameOver = true;
-              playTone(160, 0.35, "sawtooth", 0, 0.12);
+        invState.enemyStepTimer += dt;
+        const stepInterval = Math.max(0.14, 0.55 - (invState.wave - 1) * 0.05);
+        if (invState.enemyStepTimer >= stepInterval) {
+          invState.enemyStepTimer = 0;
+          let hitEdge = false;
+          for (const e of invState.enemies) {
+            if (!e.alive) continue;
+            const nx = e.x + invState.enemyDir * 7 * dpr;
+            if (nx <= 6 * dpr || nx + e.w >= w - 6 * dpr) {
+              hitEdge = true;
+              break;
             }
           }
-        } else {
-          for (const e of aliveEnemies) e.x += stepX;
-        }
-        playTone(s.enemyDir > 0 ? 190 : 155, 0.03, "square", 0, 0.045);
-      }
-
-      s.enemyFireTimer++;
-      const fireInterval = Math.max(24, 58 - s.wave * 4);
-      if (s.enemyFireTimer >= fireInterval && aliveEnemies.length > 0) {
-        s.enemyFireTimer = 0;
-        const shooter = aliveEnemies[Math.floor(Math.random() * aliveEnemies.length)];
-        s.enemyBullets.push({
-          x: shooter.x + shooter.w * 0.5,
-          y: shooter.y + shooter.h,
-          vy: Math.max(2.4, (2.8 + s.wave * 0.25) * s.dpr)
-        });
-      }
-
-      for (let bIdx = s.bullets.length - 1; bIdx >= 0; bIdx--) {
-        const b = s.bullets[bIdx];
-        let hit = false;
-        for (const e of s.enemies) {
-          if (!e.alive) continue;
-          if (b.x >= e.x && b.x <= e.x + e.w && b.y >= e.y && b.y <= e.y + e.h) {
-            e.alive = false;
-            s.score += (4 - e.row) * 10 + 10;
-            hit = true;
-            playTone(320, 0.05, "square", 0, 0.08);
-            break;
+          if (hitEdge) {
+            invState.enemyDir *= -1;
+            for (const e of invState.enemies) {
+              if (!e.alive) continue;
+              e.y += 8 * dpr;
+              if (e.y + e.h >= invState.playerY) invState.gameOver = true;
+            }
+          } else {
+            for (const e of invState.enemies) {
+              if (e.alive) e.x += invState.enemyDir * 7 * dpr;
+            }
           }
         }
-        if (hit) s.bullets.splice(bIdx, 1);
-      }
 
-      const pTop = s.ch - 14 * s.dpr - s.playerH * 0.5;
-      const pBottom = pTop + s.playerH;
-      const pLeft = s.playerX - s.playerW * 0.5;
-      const pRight = s.playerX + s.playerW * 0.5;
-
-      for (let ebIdx = s.enemyBullets.length - 1; ebIdx >= 0; ebIdx--) {
-        const eb = s.enemyBullets[ebIdx];
-        eb.y += eb.vy;
-        if (eb.x >= pLeft && eb.x <= pRight && eb.y >= pTop && eb.y <= pBottom) {
-          s.enemyBullets.splice(ebIdx, 1);
-          s.lives -= 1;
-          playTone(150, 0.22, "sawtooth", 0, 0.12);
-          if (s.lives <= 0) {
-            s.lives = 0;
-            s.gameOver = true;
+        if (invState.bullet) {
+          for (const e of invState.enemies) {
+            if (!e.alive) continue;
+            if (
+              invState.bullet.x >= e.x &&
+              invState.bullet.x <= e.x + e.w &&
+              invState.bullet.y <= e.y + e.h &&
+              invState.bullet.y + invState.bullet.h >= e.y
+            ) {
+              e.alive = false;
+              invState.bullet = null;
+              invState.score += (4 - e.row) * 20 + 20;
+              playTone(320, 0.07, "sawtooth", 0, 0.09);
+              break;
+            }
           }
-          continue;
         }
-        if (eb.y > s.ch) s.enemyBullets.splice(ebIdx, 1);
-      }
-    }
 
-    function drawSpaceInvaders() {
-      const s = invState;
-      if (!s) return;
-      const { cw, ch, dpr } = s;
+        if (!invState.enemyBullet && Math.random() < dt * 1.4) {
+          const aliveList = invState.enemies.filter(e => e.alive);
+          if (aliveList.length > 0) {
+            const shooter = aliveList[Math.floor(Math.random() * aliveList.length)];
+            invState.enemyBullet = {
+              x: shooter.x + shooter.w / 2,
+              y: shooter.y + shooter.h,
+              w: 2.5 * dpr,
+              h: 6 * dpr
+            };
+          }
+        }
+
+        if (invState.enemyBullet) {
+          invState.enemyBullet.y += 130 * dpr * dt;
+          if (
+            invState.enemyBullet.x >= invState.playerX - invState.playerW / 2 &&
+            invState.enemyBullet.x <= invState.playerX + invState.playerW / 2 &&
+            invState.enemyBullet.y + invState.enemyBullet.h >= invState.playerY &&
+            invState.enemyBullet.y <= invState.playerY + invState.playerH
+          ) {
+            invState.gameOver = true;
+            playTone(140, 0.35, "sawtooth", 0, 0.14);
+          }
+          if (invState.enemyBullet && invState.enemyBullet.y > h) invState.enemyBullet = null;
+        }
+
+        if (invState.enemies.every(e => !e.alive)) {
+          invState.wave++;
+          invState.score += 100;
+          spawnInvadersWave();
+          playConfirm();
+        }
+      }
 
       invCtx.fillStyle = "#070b14";
-      invCtx.fillRect(0, 0, cw, ch);
+      invCtx.fillRect(0, 0, w, h);
 
-      invCtx.fillStyle = "#e4e4e7";
-      invCtx.font = `bold ${Math.max(9, Math.round(9 * dpr))}px monospace`;
+      invCtx.fillStyle = "#a3e635";
+      invCtx.font = `bold ${Math.max(9, Math.floor(8 * dpr))}px "Press Start 2P", monospace`;
       invCtx.textAlign = "right";
-      invCtx.fillText(`PTS:${s.score}  W:${s.wave}  ♥${s.lives}`, cw - 8 * dpr, 11 * dpr);
+      invCtx.fillText(`PTS ${invState.score}`, w - 8 * dpr, 14 * dpr);
 
-      if (s.ufo) {
-        invCtx.fillStyle = "#f43f5e";
-        invCtx.fillRect(s.ufo.x, s.ufo.y, s.ufo.w, s.ufo.h);
-        invCtx.fillStyle = "#fde047";
-        invCtx.fillRect(s.ufo.x + s.ufo.w * 0.25, s.ufo.y - 2 * dpr, s.ufo.w * 0.5, 2.5 * dpr);
-      }
-
-      const rowColors = ["#f43f5e", "#fb923c", "#facc15", "#4ade80"];
-      for (const e of s.enemies) {
+      for (const e of invState.enemies) {
         if (!e.alive) continue;
-        invCtx.fillStyle = rowColors[e.row % rowColors.length];
+        invCtx.fillStyle = e.row === 0 ? "#f43f5e" : e.row === 1 ? "#fbbf24" : "#38bdf8";
         invCtx.fillRect(e.x, e.y, e.w, e.h);
         invCtx.fillStyle = "#070b14";
-        invCtx.fillRect(e.x + e.w * 0.22, e.y + e.h * 0.28, e.w * 0.16, e.h * 0.22);
-        invCtx.fillRect(e.x + e.w * 0.62, e.y + e.h * 0.28, e.w * 0.16, e.h * 0.22);
+        invCtx.fillRect(e.x + e.w * 0.22, e.y + e.h * 0.3, e.w * 0.16, e.h * 0.25);
+        invCtx.fillRect(e.x + e.w * 0.62, e.y + e.h * 0.3, e.w * 0.16, e.h * 0.25);
       }
 
-      const py = ch - 14 * dpr;
-      invCtx.fillStyle = "#38bdf8";
-      invCtx.fillRect(s.playerX - s.playerW * 0.5, py, s.playerW, s.playerH * 0.65);
-      invCtx.fillRect(s.playerX - 2.5 * dpr, py - 4 * dpr, 5 * dpr, 4.5 * dpr);
+      invCtx.fillStyle = "#4ade80";
+      invCtx.fillRect(invState.playerX - invState.playerW / 2, invState.playerY, invState.playerW, invState.playerH);
+      invCtx.fillRect(invState.playerX - 2.5 * dpr, invState.playerY - 4 * dpr, 5 * dpr, 4 * dpr);
 
-      invCtx.fillStyle = "#fef08a";
-      for (const b of s.bullets) {
-        invCtx.fillRect(b.x - 1.5 * dpr, b.y, 3 * dpr, 7 * dpr);
+      if (invState.bullet) {
+        invCtx.fillStyle = "#fde047";
+        invCtx.fillRect(invState.bullet.x - invState.bullet.w / 2, invState.bullet.y, invState.bullet.w, invState.bullet.h);
+      }
+      if (invState.enemyBullet) {
+        invCtx.fillStyle = "#fb7185";
+        invCtx.fillRect(invState.enemyBullet.x - invState.enemyBullet.w / 2, invState.enemyBullet.y, invState.enemyBullet.w, invState.enemyBullet.h);
       }
 
-      invCtx.fillStyle = "#fb7185";
-      for (const eb of s.enemyBullets) {
-        invCtx.fillRect(eb.x - 1.5 * dpr, eb.y, 3 * dpr, 6 * dpr);
-      }
-
-      if (s.gameOver) {
-        invCtx.fillStyle = "rgba(0,0,0,0.78)";
-        invCtx.fillRect(0, 0, cw, ch);
+      if (invState.gameOver) {
+        invCtx.fillStyle = "rgba(0,0,0,0.75)";
+        invCtx.fillRect(0, 0, w, h);
         invCtx.fillStyle = "#f87171";
-        invCtx.font = `bold ${Math.max(12, Math.round(13 * dpr))}px monospace`;
         invCtx.textAlign = "center";
-        invCtx.fillText("GAME OVER", cw * 0.5, ch * 0.44);
+        invCtx.font = `bold ${Math.max(10, Math.floor(10 * dpr))}px "Press Start 2P", monospace`;
+        invCtx.fillText("GAME OVER", w / 2, h / 2 - 8 * dpr);
         invCtx.fillStyle = "#e4e4e7";
-        invCtx.font = `bold ${Math.max(9, Math.round(9 * dpr))}px monospace`;
-        invCtx.fillText(`PUNTAJE: ${s.score}`, cw * 0.5, ch * 0.56);
-        invCtx.fillStyle = "#4ade80";
-        invCtx.fillText("[A / START] REJUGAR", cw * 0.5, ch * 0.68);
+        invCtx.font = `bold ${Math.max(8, Math.floor(7 * dpr))}px "Press Start 2P", monospace`;
+        invCtx.fillText("[START / A] REINTENTAR", w / 2, h / 2 + 12 * dpr);
       }
+
+      invLoop = requestAnimationFrame(loopSpaceInvaders);
     }
 
     /* ==================== JUEGO 2: SNAKE DX RETRO ==================== */
-    let snakeLoop = null;
-    let snakeState = null;
     const snakeCanvas = document.getElementById("snake-canvas");
     const snakeCtx = snakeCanvas.getContext("2d", { alpha: false });
+    let snakeLoop = null;
+    let snakeState = null;
 
     function startSnakeGame() {
-      switchScreen("snake");
       stopAllLoops();
+      switchScreen("snake");
       const m = updateCachedCanvasSize(snakeCanvas, canvasMetrics.snake, 240, 200);
-      const cw = m.w;
-      const ch = m.h;
-      const dpr = m.dpr;
-      const grid = Math.max(10, Math.round(12 * dpr));
-      const cols = Math.floor(cw / grid);
-      const rows = Math.floor(ch / grid);
-
-      let best = 0;
-      try { best = Number(localStorage.getItem("simboxx_snake_hi") || 0) || 0; } catch (_) {}
-
-      const startX = Math.floor(cols / 2);
-      const startY = Math.floor(rows / 2);
+      const cols = 16;
+      const rows = 14;
+      const cell = Math.floor(Math.min(m.w / cols, (m.h - 18 * m.dpr) / rows));
+      const offsetX = Math.floor((m.w - cols * cell) / 2);
+      const offsetY = Math.floor(16 * m.dpr + (m.h - 16 * m.dpr - rows * cell) / 2);
+      const savedHi = Number(localStorage.getItem("simboxx_snake_hi") || "0");
 
       snakeState = {
-        cw, ch, dpr, grid, cols, rows,
-        snake: [
-          { x: startX, y: startY },
-          { x: startX - 1, y: startY },
-          { x: startX - 2, y: startY }
-        ],
+        w: m.w, h: m.h, dpr: m.dpr,
+        cols, rows, cell, offsetX, offsetY,
+        snake: [{ x: 7, y: 7 }, { x: 6, y: 7 }, { x: 5, y: 7 }],
         dir: { x: 1, y: 0 },
         nextDir: { x: 1, y: 0 },
-        food: { x: Math.min(cols - 2, startX + 4), y: startY },
+        food: { x: 11, y: 7 },
         score: 0,
-        best,
-        tick: 0,
-        gameOver: false
+        highScore: savedHi,
+        gameOver: false,
+        stepAccum: 0,
+        lastTick: performance.now()
       };
-
-      spawnSnakeFood();
-
-      const step = () => {
-        if (state.currentScreen !== "snake" || state.exitModalOpen) return;
-        updateSnakeGame();
-        drawSnakeGame();
-        snakeLoop = requestAnimationFrame(step);
-      };
-      snakeLoop = requestAnimationFrame(step);
+      placeSnakeFood();
+      snakeLoop = requestAnimationFrame(loopSnakeGame);
     }
 
-    function spawnSnakeFood() {
-      const s = snakeState;
-      if (!s) return;
-      for (let tries = 0; tries < 120; tries++) {
-        const fx = Math.floor(Math.random() * s.cols);
-        const fy = Math.max(1, Math.floor(Math.random() * s.rows));
-        if (!s.snake.some(seg => seg.x === fx && seg.y === fy)) {
-          s.food = { x: fx, y: fy };
-          return;
+    function placeSnakeFood() {
+      if (!snakeState) return;
+      const occupied = new Set(snakeState.snake.map(s => `${s.x},${s.y}`));
+      const free = [];
+      for (let y = 0; y < snakeState.rows; y++) {
+        for (let x = 0; x < snakeState.cols; x++) {
+          if (!occupied.has(`${x},${y}`)) free.push({ x, y });
         }
+      }
+      if (free.length > 0) {
+        snakeState.food = free[Math.floor(Math.random() * free.length)];
       }
     }
 
@@ -5797,89 +5743,87 @@
       snakeState.nextDir = { x: dx, y: dy };
     }
 
-    function updateSnakeGame() {
-      const s = snakeState;
-      if (!s) return;
+    function loopSnakeGame(now) {
+      if (state.currentScreen !== "snake" || !snakeState) return;
+      const dt = Math.min(0.05, (now - snakeState.lastTick) / 1000);
+      snakeState.lastTick = now;
 
-      if (s.gameOver) {
-        if (state.pressedKeys.has("A") || state.pressedKeys.has("START")) {
-          state.pressedKeys.delete("A");
-          state.pressedKeys.delete("START");
-          startSnakeGame();
+      if (!snakeState.gameOver) {
+        snakeState.stepAccum += dt;
+        const stepTime = Math.max(0.085, 0.16 - snakeState.score * 0.002);
+        if (snakeState.stepAccum >= stepTime) {
+          snakeState.stepAccum = 0;
+          snakeState.dir = { ...snakeState.nextDir };
+          const head = snakeState.snake[0];
+          const nx = head.x + snakeState.dir.x;
+          const ny = head.y + snakeState.dir.y;
+
+          if (nx < 0 || nx >= snakeState.cols || ny < 0 || ny >= snakeState.rows) {
+            snakeState.gameOver = true;
+            playTone(130, 0.3, "sawtooth", 0, 0.14);
+          } else if (snakeState.snake.some((seg, i) => i < snakeState.snake.length - 1 && seg.x === nx && seg.y === ny)) {
+            snakeState.gameOver = true;
+            playTone(130, 0.3, "sawtooth", 0, 0.14);
+          } else {
+            snakeState.snake.unshift({ x: nx, y: ny });
+            if (nx === snakeState.food.x && ny === snakeState.food.y) {
+              snakeState.score += 10;
+              if (snakeState.score > snakeState.highScore) {
+                snakeState.highScore = snakeState.score;
+                try { localStorage.setItem("simboxx_snake_hi", String(snakeState.highScore)); } catch (_) {}
+              }
+              playTone(660, 0.06, "square", 0, 0.09);
+              placeSnakeFood();
+            } else {
+              snakeState.snake.pop();
+            }
+          }
         }
-        return;
       }
 
-      s.tick++;
-      const speedFrames = Math.max(4, 9 - Math.floor(s.score / 50));
-      if (s.tick < speedFrames) return;
-      s.tick = 0;
-
-      s.dir = { ...s.nextDir };
-      const head = s.snake[0];
-      const nx = head.x + s.dir.x;
-      const ny = head.y + s.dir.y;
-
-      if (nx < 0 || nx >= s.cols || ny < 0 || ny >= s.rows) {
-        s.gameOver = true;
-        playTone(150, 0.3, "sawtooth", 0, 0.12);
-        return;
-      }
-
-      if (s.snake.some(seg => seg.x === nx && seg.y === ny)) {
-        s.gameOver = true;
-        playTone(150, 0.3, "sawtooth", 0, 0.12);
-        return;
-      }
-
-      s.snake.unshift({ x: nx, y: ny });
-
-      if (nx === s.food.x && ny === s.food.y) {
-        s.score += 10;
-        if (s.score > s.best) {
-          s.best = s.score;
-          try { localStorage.setItem("simboxx_snake_hi", String(s.best)); } catch (_) {}
-        }
-        playTone(660, 0.06, "square", 0, 0.09);
-        playTone(990, 0.08, "square", 0.05, 0.09);
-        spawnSnakeFood();
-      } else {
-        s.snake.pop();
-      }
-    }
-
-    function drawSnakeGame() {
-      const s = snakeState;
-      if (!s) return;
-      const { cw, ch, dpr, grid } = s;
-
+      const { w, h, dpr, cols, rows, cell, offsetX, offsetY } = snakeState;
       snakeCtx.fillStyle = "#9bbc0f";
-      snakeCtx.fillRect(0, 0, cw, ch);
+      snakeCtx.fillRect(0, 0, w, h);
 
       snakeCtx.fillStyle = "#0f380f";
-      snakeCtx.font = `bold ${Math.max(9, Math.round(9 * dpr))}px monospace`;
+      snakeCtx.font = `bold ${Math.max(8, Math.floor(7 * dpr))}px "Press Start 2P", monospace`;
       snakeCtx.textAlign = "right";
-      snakeCtx.fillText(`PTS:${s.score} HI:${s.best}`, cw - 8 * dpr, 11 * dpr);
+      snakeCtx.fillText(`PTS:${snakeState.score} HI:${snakeState.highScore}`, w - 6 * dpr, 12 * dpr);
+
+      snakeCtx.strokeStyle = "#0f380f";
+      snakeCtx.lineWidth = 2 * dpr;
+      snakeCtx.strokeRect(offsetX - 1, offsetY - 1, cols * cell + 2, rows * cell + 2);
 
       snakeCtx.fillStyle = "#306230";
-      snakeCtx.fillRect(s.food.x * grid + 1 * dpr, s.food.y * grid + 1 * dpr, grid - 2 * dpr, grid - 2 * dpr);
+      snakeCtx.fillRect(
+        offsetX + snakeState.food.x * cell + 1,
+        offsetY + snakeState.food.y * cell + 1,
+        cell - 2,
+        cell - 2
+      );
 
-      s.snake.forEach((seg, i) => {
-        snakeCtx.fillStyle = i === 0 ? "#0f380f" : "#306230";
-        snakeCtx.fillRect(seg.x * grid + 1 * dpr, seg.y * grid + 1 * dpr, grid - 2 * dpr, grid - 2 * dpr);
+      snakeState.snake.forEach((seg, idx) => {
+        snakeCtx.fillStyle = idx === 0 ? "#0f380f" : "#306230";
+        snakeCtx.fillRect(
+          offsetX + seg.x * cell + 1,
+          offsetY + seg.y * cell + 1,
+          cell - 2,
+          cell - 2
+        );
       });
 
-      if (s.gameOver) {
+      if (snakeState.gameOver) {
         snakeCtx.fillStyle = "rgba(15, 56, 15, 0.85)";
-        snakeCtx.fillRect(0, 0, cw, ch);
+        snakeCtx.fillRect(0, 0, w, h);
         snakeCtx.fillStyle = "#9bbc0f";
-        snakeCtx.font = `bold ${Math.max(12, Math.round(13 * dpr))}px monospace`;
         snakeCtx.textAlign = "center";
-        snakeCtx.fillText("GAME OVER", cw * 0.5, ch * 0.44);
-        snakeCtx.font = `bold ${Math.max(9, Math.round(9 * dpr))}px monospace`;
-        snakeCtx.fillText(`PUNTOS: ${s.score} • RÉCORD: ${s.best}`, cw * 0.5, ch * 0.56);
-        snakeCtx.fillText("[A / START] REJUGAR", cw * 0.5, ch * 0.68);
+        snakeCtx.font = `bold ${Math.max(10, Math.floor(10 * dpr))}px "Press Start 2P", monospace`;
+        snakeCtx.fillText("FIN DEL JUEGO", w / 2, h / 2 - 8 * dpr);
+        snakeCtx.font = `bold ${Math.max(7, Math.floor(6.5 * dpr))}px "Press Start 2P", monospace`;
+        snakeCtx.fillText("[START / A] REINICIAR", w / 2, h / 2 + 10 * dpr);
       }
+
+      snakeLoop = requestAnimationFrame(loopSnakeGame);
     }
 
     function stopAllLoops() {
@@ -5887,7 +5831,32 @@
       if (snakeLoop) { cancelAnimationFrame(snakeLoop); snakeLoop = null; }
     }
 
-    /* ==================== CONTROLES FÍSICOS, TÁCTILES Y TECLADO ==================== */
+    /* ==================== CONTROLES DE LA CONSOLA (D-PAD, A, B, START, SELECT) ==================== */
+    const KEY_TO_BROWSER_KEY = {
+      UP: "ArrowUp",
+      DOWN: "ArrowDown",
+      LEFT: "ArrowLeft",
+      RIGHT: "ArrowRight",
+      A: "KeyZ",
+      B: "KeyX",
+      START: "Enter",
+      SELECT: "ShiftRight"
+    };
+
+    function dispatchEmulatorKey(keyName, isDown) {
+      if (state.currentScreen !== "emu") return;
+      const code = KEY_TO_BROWSER_KEY[keyName];
+      if (!code) return;
+      const ev = new KeyboardEvent(isDown ? "keydown" : "keyup", {
+        code,
+        key: code,
+        bubbles: true,
+        cancelable: true
+      });
+      window.dispatchEvent(ev);
+      document.dispatchEvent(ev);
+    }
+
     let dpadRepeatTimer = null;
     let dpadRepeatInterval = null;
 
@@ -5896,441 +5865,274 @@
       if (dpadRepeatInterval) { clearInterval(dpadRepeatInterval); dpadRepeatInterval = null; }
     }
 
-    function startDpadRepeat(key) {
+    function startDpadRepeat(keyName) {
       stopDpadRepeat();
-      if (!["UP", "DOWN", "LEFT", "RIGHT"].includes(key)) return;
+      if (!["UP", "DOWN", "LEFT", "RIGHT"].includes(keyName)) return;
       dpadRepeatTimer = setTimeout(() => {
         dpadRepeatInterval = setInterval(() => {
           if (!state.powered || state.booting || state.exitModalOpen || state.resetModalOpen) {
             stopDpadRepeat();
             return;
           }
-          if (!state.pressedKeys.has(key)) {
+          if (!state.pressedKeys.has(keyName)) {
             stopDpadRepeat();
             return;
           }
-          handleVirtualInput(key, true, true);
+          handleKeyPress(keyName, true);
         }, 115);
       }, 280);
     }
 
-    function handleVirtualInput(key, isDown, isRepeat = false) {
+    function handleKeyPress(keyName, isRepeat = false) {
       ensureAudio();
 
-      if (isDown) {
-        state.pressedKeys.add(key);
-      } else {
-        state.pressedKeys.delete(key);
-        if (["UP", "DOWN", "LEFT", "RIGHT"].includes(key)) {
-          stopDpadRepeat();
-        }
+      if (state.resetModalOpen) {
+        if (keyName === "B") closeFactoryResetModal();
+        else if (keyName === "A" || keyName === "START") executeFactoryReset();
+        return;
+      }
+
+      if (state.exitModalOpen) {
+        if (keyName === "B") cancelExitGame();
+        else if (keyName === "A" || keyName === "START") confirmExitGame();
         return;
       }
 
       if (!state.powered || state.booting) return;
 
-      if (state.resetModalOpen) {
-        if (key === "B") closeFactoryResetModal();
-        else if (key === "A" || key === "START") executeFactoryReset();
+      if (keyName === "SELECT" && (state.pressedKeys.has("LEFT") || state.pressedKeys.has("RIGHT"))) {
+        cycleWiiBgmTrack(state.pressedKeys.has("RIGHT") ? 1 : -1);
+        return;
+      }
+      if ((keyName === "LEFT" || keyName === "RIGHT") && state.pressedKeys.has("SELECT")) {
+        cycleWiiBgmTrack(keyName === "RIGHT" ? 1 : -1);
         return;
       }
 
-      if (state.exitModalOpen) {
-        if (key === "B") cancelExitGame();
-        else if (key === "A" || key === "START") confirmExitGame();
-        return;
-      }
-
-      if (isDeleteModalOpen()) {
-        if (key === "LEFT" || key === "RIGHT" || key === "UP" || key === "DOWN") {
-          state.deleteModalChoiceIndex = state.deleteModalChoiceIndex === 0 ? 1 : 0;
-          updateDeleteModalHighlight();
-          playBlip();
-        } else if (key === "A" || key === "START") {
-          activateDeleteModalChoice();
-        } else if (key === "B") {
-          if (pendingDeleteIpodTrack) cancelDeletePendingIpodTrack();
-          else closeDeleteModal(true);
-        }
-        return;
-      }
-
-      if (key === "SELECT" && !isRepeat) {
-        if (state.pressedKeys.has("RIGHT")) {
-          cycleWiiBgmTrack(1);
-          return;
-        }
-        if (state.pressedKeys.has("LEFT")) {
-          cycleWiiBgmTrack(-1);
-          return;
-        }
-      }
-
-      if (state.currentScreen === "ipod") {
-        if (state.ipodBgPromptOpen) {
-          if (key === "UP" || key === "DOWN" || key === "LEFT" || key === "RIGHT") {
-            ipodBgModalChoiceIndex = ipodBgModalChoiceIndex === 0 ? 1 : 0;
-            updateIpodBgModalHighlight();
-            playBlip();
-          } else if (key === "A" || key === "START") {
-            activateIpodBgModalChoice();
-          } else if (key === "B") {
-            closeIpodBgMusicModal();
-          }
-          return;
-        }
-
-        if (isIpodCreateListModalOpen()) {
-          if (key === "LEFT" || key === "RIGHT" || key === "UP" || key === "DOWN") {
-            state.ipodCreateIndex = state.ipodCreateIndex === 0 ? 1 : 0;
-            updateIpodCreateListHighlight();
-            playBlip();
-          } else if (key === "A" || key === "START") {
-            if (state.ipodCreateIndex === 0) confirmCreateIpodPlaylist();
-            else closeIpodPlaylistCreator();
-          } else if (key === "B") {
-            closeIpodPlaylistCreator();
-          }
-          return;
-        }
-
-        if (isIpodManagePlaylistModalOpen()) {
-          const navLen = Math.max(1, getManagePlaylistNavItems().length);
-          if (key === "DOWN" || key === "RIGHT") {
-            state.ipodManageRowIndex = (state.ipodManageRowIndex + 1) % navLen;
-            updateIpodManagePlaylistHighlight();
-            playBlip();
-          } else if (key === "UP" || key === "LEFT") {
-            state.ipodManageRowIndex = (state.ipodManageRowIndex - 1 + navLen) % navLen;
-            updateIpodManagePlaylistHighlight();
-            playBlip();
-          } else if (key === "A" || key === "START") {
-            activateIpodManagePlaylistChoice();
-          } else if (key === "B") {
-            closeIpodManagePlaylistModal();
-          }
-          return;
-        }
-
-        if (isIpodSaveToPlaylistModalOpen()) {
-          const choicesEl = document.getElementById("ipod-save-pl-choices");
-          const total = (choicesEl ? choicesEl.querySelectorAll("button").length : 0) + 1;
-          if (key === "DOWN" || key === "RIGHT") {
-            state.ipodSavePlIndex = (state.ipodSavePlIndex + 1) % total;
-            updateIpodSaveToPlaylistHighlight();
-            playBlip();
-          } else if (key === "UP" || key === "LEFT") {
-            state.ipodSavePlIndex = (state.ipodSavePlIndex - 1 + total) % total;
-            updateIpodSaveToPlaylistHighlight();
-            playBlip();
-          } else if (key === "A" || key === "START") {
-            activateIpodSaveToPlaylistChoice();
-          } else if (key === "B") {
-            closeIpodSaveToPlaylistModal();
-          }
-          return;
-        }
-
-        if (state.ipodThemeModalOpen) {
-          if (key === "DOWN" || key === "RIGHT") {
-            state.ipodThemeChoiceIndex = (state.ipodThemeChoiceIndex + 1) % 4;
-            updateIpodThemeModalHighlight();
-            playBlip();
-          } else if (key === "UP" || key === "LEFT") {
-            state.ipodThemeChoiceIndex = (state.ipodThemeChoiceIndex + 3) % 4;
-            updateIpodThemeModalHighlight();
-            playBlip();
-          } else if (key === "A" || key === "START") {
-            const order = ["silver", "black", "u2", "cancel"];
-            applyIpodDeviceTheme(order[state.ipodThemeChoiceIndex] || "cancel");
-          } else if (key === "B") {
-            closeIpodThemeModal();
-          }
-          return;
-        }
-
-        if (key === "B") {
-          ipodMenuAction();
-          return;
-        }
-        if (key === "A" || key === "START") {
-          ipodSelectAction();
-          return;
-        }
-        if (key === "LEFT") {
-          if (state.ipodSubView === "player") ipodPrevTrack();
-          else ipodMenuAction();
-          return;
-        }
-        if (key === "RIGHT") {
-          if (state.ipodSubView === "player") ipodNextTrack();
-          else ipodSelectAction();
-          return;
-        }
-        if (key === "UP") {
-          if (state.ipodSubView === "menu") {
-            state.ipodMenuIndex = (state.ipodMenuIndex - 1 + IPOD_ROOT_MENU_META.length) % IPOD_ROOT_MENU_META.length;
-            updateIpodRootMenuUI();
-            playWheelTick();
-          } else if (state.ipodSubView === "add") {
-            state.ipodAddIndex = state.ipodAddIndex === 0 ? 1 : 0;
-            updateIpodAddViewHighlight();
-            playWheelTick();
-          } else if (state.ipodSubView === "library") {
-            const vis = getVisibleIpodTracks();
-            if (vis.length > 0) {
-              state.ipodListIndex = (state.ipodListIndex - 1 + vis.length) % vis.length;
-              renderIpodPlaylist();
-              playWheelTick();
-            }
-          } else if (state.ipodSubView === "player") {
-            adjustIpodVolumeByDelta(0.06);
-          }
-          return;
-        }
-        if (key === "DOWN") {
-          if (state.ipodSubView === "menu") {
-            state.ipodMenuIndex = (state.ipodMenuIndex + 1) % IPOD_ROOT_MENU_META.length;
-            updateIpodRootMenuUI();
-            playWheelTick();
-          } else if (state.ipodSubView === "add") {
-            state.ipodAddIndex = state.ipodAddIndex === 0 ? 1 : 0;
-            updateIpodAddViewHighlight();
-            playWheelTick();
-          } else if (state.ipodSubView === "library") {
-            const vis = getVisibleIpodTracks();
-            if (vis.length > 0) {
-              state.ipodListIndex = (state.ipodListIndex + 1) % vis.length;
-              renderIpodPlaylist();
-              playWheelTick();
-            }
-          } else if (state.ipodSubView === "player") {
-            adjustIpodVolumeByDelta(-0.06);
-          }
-          return;
-        }
+      if (state.currentScreen === "emu") {
+        dispatchEmulatorKey(keyName, true);
         return;
       }
 
       if (state.settingsOpen) {
         if (state.settingsBgmPanelOpen) {
-          if (key === "B") {
+          const total = state.wiiBgmTracks.length;
+          if (keyName === "UP" || keyName === "DOWN") {
+            if (total > 0) {
+              state.bgmListIndex = (state.bgmListIndex + (keyName === "DOWN" ? 1 : -1) + total) % total;
+              renderWiiBgmList();
+              playBlip();
+            }
+          } else if (keyName === "A" || keyName === "START") {
+            if (total > 0) {
+              state.wiiBgmActiveIndex = state.bgmListIndex;
+              state.wiiBgmOff = false;
+              saveUserSettings();
+              syncSettingsUI();
+              renderWiiBgmList();
+              syncWiiBackgroundMusic();
+              playConfirm();
+            } else {
+              triggerBgmUpload();
+            }
+          } else if (keyName === "LEFT" || keyName === "RIGHT") {
+            cycleWiiBgmTrack(keyName === "RIGHT" ? 1 : -1);
+          } else if (keyName === "B") {
             closeBackgroundMusicPanel();
-          } else if (key === "DOWN") {
-            if (state.wiiBgmTracks.length > 0) {
-              state.bgmListIndex = (state.bgmListIndex + 1) % state.wiiBgmTracks.length;
-              state.wiiBgmActiveIndex = state.bgmListIndex;
-              state.wiiBgmOff = false;
-              saveUserSettings();
-              syncSettingsUI();
-              renderWiiBgmList();
-              syncWiiBackgroundMusic();
-              playBlip();
-            }
-          } else if (key === "UP") {
-            if (state.wiiBgmTracks.length > 0) {
-              state.bgmListIndex = (state.bgmListIndex - 1 + state.wiiBgmTracks.length) % state.wiiBgmTracks.length;
-              state.wiiBgmActiveIndex = state.bgmListIndex;
-              state.wiiBgmOff = false;
-              saveUserSettings();
-              syncSettingsUI();
-              renderWiiBgmList();
-              syncWiiBackgroundMusic();
-              playBlip();
-            }
-          } else if (key === "A" || key === "START") {
-            if (state.wiiBgmTracks.length < MAX_WII_BGM_TRACKS) triggerBgmUpload();
-            else showToast("MÁXIMO 3 CANCIONES");
           }
           return;
         }
 
-        if (key === "B") {
-          closeSettingsScreen(true);
-        } else if (key === "DOWN") {
-          state.settingsIndex = (state.settingsIndex + 1) % SETTINGS_COUNT;
+        if (keyName === "UP" || keyName === "DOWN") {
+          state.settingsIndex = (state.settingsIndex + (keyName === "DOWN" ? 1 : -1) + SETTINGS_COUNT) % SETTINGS_COUNT;
           updateSettingsHighlight();
           playBlip();
-        } else if (key === "UP") {
-          state.settingsIndex = (state.settingsIndex - 1 + SETTINGS_COUNT) % SETTINGS_COUNT;
-          updateSettingsHighlight();
-          playBlip();
-        } else if (key === "A" || key === "START") {
+        } else if (keyName === "A" || keyName === "START") {
           activateSettingsOption(state.settingsIndex);
+        } else if (keyName === "B") {
+          closeSettingsScreen();
         }
         return;
       }
 
       if (state.currentScreen === "menu") {
-        if (key === "DOWN") {
-          state.menuIndex = (state.menuIndex + 1) % MENU_COUNT;
+        if (keyName === "UP" || keyName === "DOWN") {
+          state.menuIndex = (state.menuIndex + (keyName === "DOWN" ? 1 : -1) + MENU_COUNT) % MENU_COUNT;
           updateMenuHighlight();
           playBlip();
-        } else if (key === "UP") {
-          state.menuIndex = (state.menuIndex - 1 + MENU_COUNT) % MENU_COUNT;
-          updateMenuHighlight();
-          playBlip();
-        } else if (key === "A" || key === "START") {
+        } else if (keyName === "A" || keyName === "START") {
           launchSelectedCartridge();
+        } else if (keyName === "SELECT") {
+          cycleWiiBgmTrack(1);
         }
         return;
       }
 
       if (state.currentScreen === "station") {
         if (state.stationMode === "carousel") {
-          if (key === "LEFT") stepConsoleCarousel(-1);
-          else if (key === "RIGHT") stepConsoleCarousel(1);
-          else if (key === "A" || key === "START") openConsoleHub(state.stationSystem);
-          else if (key === "B") exitCurrentGame();
+          if (keyName === "LEFT" || keyName === "UP") stepConsoleCarousel(-1);
+          else if (keyName === "RIGHT" || keyName === "DOWN") stepConsoleCarousel(1);
+          else if (keyName === "A" || keyName === "START") openConsoleHub(state.stationSystem);
+          else if (keyName === "B") exitCurrentGame();
           return;
         }
 
         if (state.stationMode === "hub") {
-          if (key === "DOWN") {
-            state.hubIndex = (state.hubIndex + 1) % 3;
+          if (keyName === "UP" || keyName === "DOWN") {
+            state.hubIndex = (state.hubIndex + (keyName === "DOWN" ? 1 : -1) + 3) % 3;
             updateHubHighlight();
             playBlip();
-          } else if (key === "UP") {
-            state.hubIndex = (state.hubIndex + 2) % 3;
-            updateHubHighlight();
-            playBlip();
-          } else if (key === "A" || key === "START") {
+          } else if (keyName === "A" || keyName === "START") {
             selectHubOption(state.hubIndex);
-          } else if (key === "B") {
+          } else if (keyName === "B") {
             backToConsoleCarousel();
           }
           return;
         }
 
         if (state.stationMode === "memory") {
-          const filtered = getFilteredSystemRoms();
-          if (key === "B") {
+          const list = getFilteredSystemRoms();
+          if (keyName === "UP" || keyName === "DOWN") {
+            if (list.length > 0) {
+              state.stationIndex = (state.stationIndex + (keyName === "DOWN" ? 1 : -1) + list.length) % list.length;
+              renderStationMemoryList();
+              playBlip();
+            }
+          } else if (keyName === "A" || keyName === "START") {
+            if (list[state.stationIndex]) launchStoredRom(list[state.stationIndex]);
+            else triggerRomPicker();
+          } else if (keyName === "B") {
             backToConsoleHub();
-          } else if (key === "DOWN" && filtered.length > 0) {
-            state.stationIndex = (state.stationIndex + 1) % filtered.length;
-            renderStationMemoryList();
-            playBlip();
-          } else if (key === "UP" && filtered.length > 0) {
-            state.stationIndex = (state.stationIndex - 1 + filtered.length) % filtered.length;
-            renderStationMemoryList();
-            playBlip();
-          } else if ((key === "A" || key === "START") && filtered.length > 0) {
-            launchLoadedRom(filtered[state.stationIndex]);
           }
           return;
         }
 
         if (state.stationMode === "store") {
-          const items = getFilteredStoreCatalog();
-          if (key === "B") {
+          const list = getFilteredStoreCatalog();
+          if (keyName === "UP" || keyName === "DOWN") {
+            if (list.length > 0) {
+              state.storeIndex = (state.storeIndex + (keyName === "DOWN" ? 1 : -1) + list.length) % list.length;
+              renderStoreList();
+              playBlip();
+            }
+          } else if (keyName === "A" || keyName === "START") {
+            if (list[state.storeIndex]) downloadCatalogItemOneByOne(list[state.storeIndex]);
+          } else if (keyName === "B") {
             backToConsoleHub();
-          } else if (key === "DOWN" && items.length > 0) {
-            state.storeIndex = (state.storeIndex + 1) % items.length;
-            renderStoreList();
-            playBlip();
-          } else if (key === "UP" && items.length > 0) {
-            state.storeIndex = (state.storeIndex - 1 + items.length) % items.length;
-            renderStoreList();
-            playBlip();
-          } else if ((key === "A" || key === "START") && items.length > 0) {
-            downloadCatalogItemOneByOne(items[state.storeIndex]);
           }
           return;
         }
 
         if (state.stationMode === "different") {
-          if (key === "B") {
+          if (keyName === "UP" || keyName === "DOWN") {
+            if (state.customLinks.length > 0) {
+              state.differentIndex = (state.differentIndex + (keyName === "DOWN" ? 1 : -1) + state.customLinks.length) % state.customLinks.length;
+              renderDifferentLinksList();
+              playBlip();
+            }
+          } else if (keyName === "A" || keyName === "START") {
+            if (state.customLinks[state.differentIndex]) launchEmbedGame(state.customLinks[state.differentIndex]);
+          } else if (keyName === "B") {
             backToConsoleHub();
-          } else if (key === "DOWN" && state.customLinks.length > 0) {
-            state.differentIndex = (state.differentIndex + 1) % state.customLinks.length;
-            renderDifferentLinksList();
-            playBlip();
-          } else if (key === "UP" && state.customLinks.length > 0) {
-            state.differentIndex = (state.differentIndex - 1 + state.customLinks.length) % state.customLinks.length;
-            renderDifferentLinksList();
-            playBlip();
-          } else if ((key === "A" || key === "START") && state.customLinks.length > 0) {
-            launchEmbedGame(state.customLinks[state.differentIndex]);
           }
           return;
         }
       }
 
-      if (state.currentScreen === "invaders") {
-        if (key === "A" || key === "UP") fireInvaderBullet();
-        if (key === "B") requestExitGame();
+      if (state.currentScreen === "invaders" && invState) {
+        if (invState.gameOver && (keyName === "START" || keyName === "A")) {
+          startSpaceInvaders();
+          return;
+        }
+        if ((keyName === "A" || keyName === "UP") && !isRepeat) {
+          fireInvaderBullet();
+        }
         return;
       }
 
-      if (state.currentScreen === "snake") {
-        if (key === "UP") setSnakeDirection(0, -1);
-        else if (key === "DOWN") setSnakeDirection(0, 1);
-        else if (key === "LEFT") setSnakeDirection(-1, 0);
-        else if (key === "RIGHT") setSnakeDirection(1, 0);
-        else if (key === "B") requestExitGame();
+      if (state.currentScreen === "snake" && snakeState) {
+        if (snakeState.gameOver && (keyName === "START" || keyName === "A")) {
+          startSnakeGame();
+          return;
+        }
+        if (keyName === "UP") setSnakeDirection(0, -1);
+        else if (keyName === "DOWN") setSnakeDirection(0, 1);
+        else if (keyName === "LEFT") setSnakeDirection(-1, 0);
+        else if (keyName === "RIGHT") setSnakeDirection(1, 0);
+      }
+    }
+
+    function handleKeyRelease(keyName) {
+      if (state.currentScreen === "emu") {
+        dispatchEmulatorKey(keyName, false);
       }
     }
 
     document.querySelectorAll("[data-key]").forEach(btn => {
-      const key = btn.getAttribute("data-key");
-      btn.addEventListener("pointerdown", (e) => {
+      const keyName = btn.getAttribute("data-key");
+
+      const press = (e) => {
         e.preventDefault();
+        e.stopPropagation();
         btn.classList.add("pressed");
-        handleVirtualInput(key, true, false);
-        startDpadRepeat(key);
-      });
-      const release = (e) => {
-        if (e) e.preventDefault();
-        btn.classList.remove("pressed");
-        handleVirtualInput(key, false, false);
+        state.pressedKeys.add(keyName);
+        handleKeyPress(keyName, false);
+        startDpadRepeat(keyName);
       };
+
+      const release = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        btn.classList.remove("pressed");
+        state.pressedKeys.delete(keyName);
+        if (["UP", "DOWN", "LEFT", "RIGHT"].includes(keyName)) {
+          stopDpadRepeat();
+        }
+        handleKeyRelease(keyName);
+      };
+
+      btn.addEventListener("pointerdown", press);
       btn.addEventListener("pointerup", release);
       btn.addEventListener("pointercancel", release);
-      btn.addEventListener("pointerleave", () => {
-        if (state.pressedKeys.has(key)) release();
-      });
+      btn.addEventListener("pointerleave", release);
     });
 
-    const KEY_MAP = {
+    const KEYBOARD_MAP = {
       ArrowUp: "UP", KeyW: "UP",
       ArrowDown: "DOWN", KeyS: "DOWN",
       ArrowLeft: "LEFT", KeyA: "LEFT",
       ArrowRight: "RIGHT", KeyD: "RIGHT",
-      KeyZ: "A", KeyJ: "A", Enter: "A",
+      KeyZ: "A", KeyJ: "A", Space: "A",
       KeyX: "B", KeyK: "B", Escape: "B",
-      ShiftLeft: "SELECT", ShiftRight: "SELECT",
-      Space: "START"
+      Enter: "START",
+      ShiftRight: "SELECT", ShiftLeft: "SELECT"
     };
 
     window.addEventListener("keydown", (e) => {
-      const tag = document.activeElement && document.activeElement.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA") {
-        if (e.key === "Escape") document.activeElement.blur();
+      if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
+
+      if (e.key === "m" || e.key === "M") {
+        if (state.powered && !state.booting && state.currentScreen !== "emu") {
+          e.preventDefault();
+          cycleWiiBgmTrack(1);
+        }
         return;
       }
 
-      if (e.code === "KeyM" && !e.repeat) {
-        e.preventDefault();
-        cycleWiiBgmTrack(1);
-        return;
-      }
-
-      const mapped = KEY_MAP[e.code];
+      const mapped = KEYBOARD_MAP[e.code] || KEYBOARD_MAP[e.key];
       if (!mapped) return;
       e.preventDefault();
-      const btn = document.querySelector(`[data-key="${mapped}"]`);
-      if (btn) btn.classList.add("pressed");
-      handleVirtualInput(mapped, true, e.repeat);
-      if (!e.repeat) startDpadRepeat(mapped);
+      const wasDown = state.pressedKeys.has(mapped);
+      state.pressedKeys.add(mapped);
+      handleKeyPress(mapped, wasDown);
     });
 
     window.addEventListener("keyup", (e) => {
-      const mapped = KEY_MAP[e.code];
+      const mapped = KEYBOARD_MAP[e.code] || KEYBOARD_MAP[e.key];
       if (!mapped) return;
       e.preventDefault();
-      const btn = document.querySelector(`[data-key="${mapped}"]`);
-      if (btn) btn.classList.remove("pressed");
-      handleVirtualInput(mapped, false, false);
+      state.pressedKeys.delete(mapped);
+      handleKeyRelease(mapped);
     });
 
     function escapeHtml(str) {
